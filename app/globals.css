@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/* Panel design tokens + storefront tokens (the store layout sets --st-* from the store theme). */
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-st: var(--st-font, var(--font-inter)), ui-sans-serif, system-ui, sans-serif;
+
+  --color-st-primary: var(--st-primary);
+  --color-st-on-primary: var(--st-on-primary);
+  --color-st-accent: var(--st-accent);
+  --color-st-on-accent: var(--st-on-accent);
+  --color-st-bg: var(--st-bg);
+  --color-st-surface: var(--st-surface);
+  --color-st-card: var(--st-card);
+  --color-st-border: var(--st-border);
+  --color-st-text: var(--st-text);
+  --color-st-muted: var(--st-muted);
+  --radius-st: var(--st-radius-sm);
+  --radius-st-lg: var(--st-radius-lg);
+
+  --animate-fade-in: fade-in 0.16s ease-out;
+  --animate-pop-in: pop-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --animate-slide-up: slide-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-in-right: slide-in-right 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-shimmer: shimmer 1.6s linear infinite;
+}
+
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98) } to { opacity: 1; transform: none } }
+@keyframes slide-up { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: none } }
+@keyframes slide-in-right { from { transform: translateX(100%) } to { transform: none } }
+@keyframes shimmer { from { background-position: -400px 0 } to { background-position: 400px 0 } }
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+  body { @apply bg-zinc-50 text-zinc-900; font-feature-settings: "cv11", "ss01"; }
+  ::selection { background: rgb(99 102 241 / 0.18); }
+  :focus-visible { outline: 2px solid rgb(99 102 241 / 0.8); outline-offset: 2px; }
+  input, textarea, select, button { font: inherit; }
+  input[type="number"]::-webkit-inner-spin-button { opacity: 0.4; }
+}
+
+@utility skeleton {
+  background: linear-gradient(90deg, rgb(228 228 231) 0%, rgb(244 244 245) 50%, rgb(228 228 231) 100%);
+  background-size: 800px 100%;
+  animation: var(--animate-shimmer);
+}
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(212 212 216) transparent;
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+/* Rich text from the product editor (already cleaned on the server). */
+.prose-desc p { margin: 0 0 0.75em; }
+.prose-desc ul, .prose-desc ol { margin: 0 0 0.75em; padding-left: 1.25em; }
+.prose-desc ul { list-style: disc; }
+.prose-desc ol { list-style: decimal; }
+.prose-desc h3, .prose-desc h4 { font-weight: 600; margin: 1em 0 0.4em; }
+.prose-desc a { text-decoration: underline; }
+
+@keyframes slide-in-left { from { transform: translateX(-100%) } to { transform: none } }

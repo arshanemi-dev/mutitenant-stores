@@ -1,0 +1,47 @@
+import 'server-only'
+import { z } from 'zod'
+
+// All settings are checked once at boot. In production a missing or short secret stops the app;
+// in development safe local defaults are used so `npm run dev` works with no .env file.
+
+const isProd = process.env.NODE_ENV === 'production'
+const devDefault = (v: string) => (isProd ? undefined : v)
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  APP_HOST: z.string().default('app.localhost:3030'),
+  PLATFORM_DOMAIN: z.string().default('localhost:3030'),
+  DATABASE_URL: z.string().optional(),
+  SEED_DEMO: z.enum(['true', 'false']).default(isProd ? 'false' : 'true'),
+  SESSION_SECRET: z.string().min(32).default(devDefault('dev-session-secret-change-me-0123456789abcdef')!),
+  OTP_HMAC_SECRET: z.string().min(32).default(devDefault('dev-otp-secret-change-me-0123456789abcdefghij')!),
+  /** base64 of 32 random bytes. Rotation: add DATA_ENCRYPTION_KEY_v2 later (plans/04 §9). */
+  DATA_ENCRYPTION_KEY: z.string().min(40).default(devDefault('ZGV2LWRhdGEta2V5LWNoYW5nZS1tZS0wMTIzNDU2Nzg5YWI=')!),
+  CRON_SECRET: z.string().min(16).optional(),
+  STORAGE_DIR: z.string().default('.data/uploads'),
+  MSG91_AUTH_KEY: z.string().optional(),
+  MSG91_WHATSAPP_NUMBER: z.string().optional(),
+  MSG91_WA_OTP_TEMPLATE: z.string().optional(),
+  MSG91_WA_LANGUAGE: z.string().default('en'),
+  MSG91_SMS_TEMPLATE_ID: z.string().optional(),
+  MSG91_SMS_OTP_VAR: z.string().default('VAR1'),
+  TURNSTILE_SECRET_KEY: z.string().optional(),
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional(),
+})
+
+function load() {
+  const parsed = schema.safeParse(process.env)
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n  ')
+    throw new Error(`Invalid environment settings:\n  ${fields}`)
+  }
+  return parsed.data
+}
+
+export const env = load()
+export const isDev = env.NODE_ENV !== 'production'
+
+/** "demo" → "demo.localhost:3030" */
+export const storeHost = (slug: string) => `${slug}.${env.PLATFORM_DOMAIN}`
+export const appUrl = (path = '/') => `${isDev ? 'http' : 'https'}://${env.APP_HOST}${path}`
+export const storeUrl = (host: string, path = '/') => `${isDev ? 'http' : 'https'}://${host}${path}`
