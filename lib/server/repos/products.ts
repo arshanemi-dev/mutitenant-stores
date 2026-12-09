@@ -7,7 +7,7 @@ import { indexNodes, leafNodes, priceRange, type TreeNode } from '@/lib/shared/p
 import type { ProductInput } from '@/lib/shared/schemas'
 import { slugify } from '@/lib/shared/text'
 import { sanitizeDescription } from '../security/sanitize'
-import { deleteObject } from '../storage'
+import { asFiles, deleteFiles, type StoredFile } from '../storage'
 
 // Catalog (plans/08-product-catalog.md). Every function takes storeId first and filters by it.
 
@@ -76,13 +76,13 @@ async function writeTree(q: Queryable, storeId: string, productId: string, input
   // Photos of a removed colour go with it (and free their space). A product that gets levels
   // loses its product-level photos, because photos then live on each colour.
   const goneGalleries = [...removed, ...(input.levels.length ? [productId] : [])]
-  let goneKeys: string[] = []
+  let goneFiles: StoredFile[] = []
   if (goneGalleries.length) {
     const arr = `{${goneGalleries.join(',')}}`
-    goneKeys = (await q.query<{ object_key: string }>(
+    goneFiles = asFiles(await q.query<{ provider: string; object_key: string }>(
       `update storage_objects set status = 'deleted' where store_id = $1 and status = 'stored' and id in
          (select unnest(storage_object_ids) from product_images where store_id = $1 and product_id = $3 and gallery_id = any($2::uuid[]))
-       returning object_key`, [storeId, arr, productId])).map((r) => r.object_key)
+       returning provider, object_key`, [storeId, arr, productId]))
     await q.query(`delete from product_images where store_id = $1 and product_id = $3 and gallery_id = any($2::uuid[])`, [storeId, arr, productId])
   }
   if (removed.length) {
@@ -116,10 +116,9 @@ async function writeTree(q: Queryable, storeId: string, productId: string, input
       }
     }
   }
-  return goneKeys
+  return goneFiles
 }
 
-const dropFiles = (keys: string[]) => Promise.all(keys.map((k) => deleteObject(k).catch(() => undefined)))
 
 function productParams(storeId: string, input: ProductInput, slug: string) {
   return [storeId, input.sku, input.title, slug, sanitizeDescription(input.descriptionHtml), input.gstRate, input.hsn ?? null, input.unit,
@@ -172,7 +171,7 @@ export async function saveProduct(db: Db, storeId: string, productId: string, in
       await audit(q, { actorType: 'admin', actorId, storeId, action: 'product.save', targetType: 'product', targetId: productId, after: { sku: input.sku, status: input.status } })
       return keys
     })
-    await dropFiles(gone)
+    await deleteFiles(gone)
   } catch (e) {
     if (isUniqueViolation(e)) throw new ApiError(409, 'A SKU in this product is already used by another product', 'sku_taken')
     throw e

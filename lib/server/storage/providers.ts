@@ -1,0 +1,120 @@
+import 'server-only'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import type { S3Client } from '@aws-sdk/client-s3'
+import { ApiError } from '../api'
+import { env } from '../env'
+import type { StoreRow } from '../repos/stores'
+
+// Where a file lives (plans/12-storage-and-quotas.md). Each storage_objects row records its
+// provider, so a file is always read and deleted where it was written, even after the master
+// admin switches the store to another storage.
+//
+//   local  → disk under STORAGE_DIR (own storage, 1 GB limit)   served at /media/{key}
+//   r2     → Cloudflare R2 bucket R2_BUCKET (paid storage)       served at R2_PUBLIC_URL/{key} or /media/r2/{key}
+//
+// R2 keys always start with the store owner's user id:
+//   {adminUserId}/{storeId}/images/{imageId}-{width}.webp
+//   {adminUserId}/{storeId}/logo/{id}-512.webp
+
+export type Provider = 'local' | 'r2'
+export type StoredFile = { provider: Provider; key: string }
+
+export const r2Configured = () => Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET)
+
+/** The provider for NEW files of this store, from the master admin's storage setting. */
+export function providerForStore(store: Pick<StoreRow, 'storage_mode'>): Provider {
+  if (store.storage_mode !== 'r2') return 'local'
+  if (!r2Configured()) throw new ApiError(503, 'Cloud storage is not set up on the server yet. Please contact the platform team.', 'R2_NOT_CONFIGURED')
+  return 'r2'
+}
+
+export function imageKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin_id'>, imageId: string, width: number) {
+  return provider === 'r2' ? `${store.admin_id}/${store.id}/images/${imageId}-${width}.webp` : `p/${store.id}/${imageId}-${width}.webp`
+}
+
+export function logoKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin_id'>, id: string) {
+  return provider === 'r2' ? `${store.admin_id}/${store.id}/logo/${id}-512.webp` : `l/${store.id}/${id}-512.webp`
+}
+
+/** Only keys this app makes are ever served or read back. */
+export const LOCAL_KEY = /^(p|l)\/[0-9a-f-]{36}\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+export const R2_KEY = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(images|logo)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+
+const publicBase = () => (env.R2_PUBLIC_URL ? env.R2_PUBLIC_URL.replace(/\/+$/, '') : '')
+
+export function mediaUrl(provider: Provider, key: string) {
+  if (provider === 'local') return `/media/${key}`
+  return publicBase() ? `${publicBase()}/${key}` : `/media/r2/${key}`
+}
+
+/** The reverse of mediaUrl, for reading a saved URL (e.g. the logo for the bill PDF). */
+export function fileFromUrl(url: string): StoredFile | null {
+  if (url.startsWith('/media/r2/')) { const key = url.slice('/media/r2/'.length); return R2_KEY.test(key) ? { provider: 'r2', key } : null }
+  if (publicBase() && url.startsWith(`${publicBase()}/`)) { const key = url.slice(publicBase().length + 1); return R2_KEY.test(key) ? { provider: 'r2', key } : null }
+  if (url.startsWith('/media/')) { const key = url.slice('/media/'.length); return LOCAL_KEY.test(key) ? { provider: 'local', key } : null }
+  return null
+}
+
+// ── local disk ───────────────────────────────────────────────────────────────
+// Uploads live outside the code, so tell the bundler not to trace this folder into the build.
+const root = () => path.resolve(/*turbopackIgnore: true*/ process.cwd(), env.STORAGE_DIR)
+
+function fileFor(key: string) {
+  if (!/^[a-z0-9][a-z0-9/_.-]*$/i.test(key) || key.includes('..')) throw new ApiError(400, 'Bad file name')
+  const full = path.resolve(/*turbopackIgnore: true*/ root(), key)
+  if (!full.startsWith(root() + path.sep)) throw new ApiError(400, 'Bad file name')
+  return full
+}
+
+// ── Cloudflare R2 (S3 API) ───────────────────────────────────────────────────
+const g = globalThis as unknown as { __mtsR2?: Promise<S3Client> }
+function r2(): Promise<S3Client> {
+  if (!r2Configured()) throw new ApiError(503, 'Cloud storage is not set up on the server yet.', 'R2_NOT_CONFIGURED')
+  g.__mtsR2 ??= import('@aws-sdk/client-s3').then(({ S3Client }) => new S3Client({
+    region: 'auto', // R2 ignores it; the SDK needs one
+    endpoint: env.R2_ENDPOINT || `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    credentials: { accessKeyId: env.R2_ACCESS_KEY_ID!, secretAccessKey: env.R2_SECRET_ACCESS_KEY! },
+    // R2 doesn't accept every checksum type newer SDKs send by default.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+  }))
+  return g.__mtsR2
+}
+
+// ── the three operations ─────────────────────────────────────────────────────
+export async function putFile(f: StoredFile, bytes: Buffer | Uint8Array, contentType = 'image/webp') {
+  if (f.provider === 'local') {
+    const file = fileFor(f.key)
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, bytes)
+    return
+  }
+  const { PutObjectCommand } = await import('@aws-sdk/client-s3')
+  await (await r2()).send(new PutObjectCommand({
+    Bucket: env.R2_BUCKET, Key: f.key, Body: bytes, ContentType: contentType,
+    // File names never change (a new photo gets a new id), so browsers and CDNs may keep them for a year.
+    CacheControl: 'public, max-age=31536000, immutable',
+  }))
+}
+
+export async function getFile(f: StoredFile): Promise<Buffer> {
+  if (f.provider === 'local') return readFile(fileFor(f.key))
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3')
+  const res = await (await r2()).send(new GetObjectCommand({ Bucket: env.R2_BUCKET, Key: f.key }))
+  if (!res.Body) throw new Error('Empty file')
+  return Buffer.from(await res.Body.transformToByteArray())
+}
+
+export async function deleteFile(f: StoredFile) {
+  if (f.provider === 'local') return rm(fileFor(f.key), { force: true })
+  const { DeleteObjectCommand } = await import('@aws-sdk/client-s3')
+  await (await r2()).send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET, Key: f.key }))
+}
+
+/** Best-effort clean-up (rows are already marked deleted; a leftover file is harmless). */
+export const deleteFiles = (files: StoredFile[]) => Promise.all(files.map((f) => deleteFile(f).catch((e) => console.warn('[storage] delete failed', f.provider, f.key, e?.message))))
+
+/** Rows from storage_objects → files. */
+export const asFiles = (rows: Array<{ provider: string; object_key: string }>): StoredFile[] =>
+  rows.filter((r) => r.provider === 'local' || r.provider === 'r2').map((r) => ({ provider: r.provider as Provider, key: r.object_key }))

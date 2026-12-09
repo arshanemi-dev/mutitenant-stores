@@ -2,7 +2,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, ExternalLink, Globe } from 'lucide-react'
 import { getDb } from '@/lib/server/db'
-import { storeUrl } from '@/lib/server/env'
+import { env, storeUrl } from '@/lib/server/env'
+import { r2Configured } from '@/lib/server/storage'
 import { getStoreDetail } from '@/lib/server/repos/platform'
 import { listPlans, planUsage } from '@/lib/server/repos/subscriptions'
 import { formatINR } from '@/lib/shared/money'
@@ -71,7 +72,8 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
           <CardHeader title="Storage & limits" />
           <CardBody className="space-y-5">
             <Meter value={d.usage.usedBytes} max={d.usage.quotaBytes} label={s.storage_mode === 'r2' ? 'Platform R2' : 'Own storage'} detail={`${formatBytes(d.usage.usedBytes)} of ${formatBytes(d.usage.quotaBytes)}`} />
-            <StorageSettings storeId={id} mode={s.storage_mode} quotaGb={Number(s.storage_quota_bytes) / 1024 ** 3} extra={s.extra_product_slots} suspended={s.status === 'suspended'} />
+            <StorageSettings storeId={id} mode={s.storage_mode} quotaGb={Number(s.storage_quota_bytes) / 1024 ** 3} extra={s.extra_product_slots} suspended={s.status === 'suspended'}
+              r2Ready={r2Configured()} r2Folder={`${env.R2_BUCKET ?? 'bucket'}/${s.admin_id}/${s.id}/`} />
           </CardBody>
         </Card>
       </div>

@@ -104,7 +104,7 @@ export function PaymentActions({ storeId, subs }: { storeId: string; subs: Array
   )
 }
 
-export function StorageSettings({ storeId, mode, quotaGb, extra, suspended }: { storeId: string; mode: 'supabase' | 'r2'; quotaGb: number; extra: number; suspended: boolean }) {
+export function StorageSettings({ storeId, mode, quotaGb, extra, suspended, r2Ready, r2Folder }: { storeId: string; mode: 'supabase' | 'r2'; quotaGb: number; extra: number; suspended: boolean; r2Ready: boolean; r2Folder: string }) {
   const { busy, run } = useAction(storeId)
   const [m, setM] = useState(mode)
   const [q, setQ] = useState(String(Math.round(quotaGb * 100) / 100))
@@ -113,8 +113,15 @@ export function StorageSettings({ storeId, mode, quotaGb, extra, suspended }: { 
     <div className="space-y-4">
       <Select label="Storage" value={m} onChange={(e) => { const v = e.target.value as typeof m; setM(v); if (v === 'supabase') setQ('1') }}>
         <option value="supabase">Own storage (1 GB hard limit)</option>
-        <option value="r2">Platform Cloudflare R2 (paid)</option>
+        <option value="r2" disabled={!r2Ready && mode !== 'r2'}>Platform Cloudflare R2 (paid){r2Ready ? '' : ' — not set up on the server'}</option>
       </Select>
+      {m === 'r2' && (
+        <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
+          New photos and the logo go to <span className="break-all font-mono text-zinc-800">{r2Folder}</span>
+          {m !== mode && <><br />Photos already saved stay where they are.</>}
+          {!r2Ready && <><br /><b className="text-rose-600">R2 keys are missing on the server, so uploads will fail.</b></>}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Input label="Limit" type="number" min={0.1} step={0.5} value={q} onChange={(e) => setQ(e.target.value)} suffix="GB" disabled={m === 'supabase'} />
         <Input label="Extra products" type="number" min={0} value={x} onChange={(e) => setX(e.target.value)} hint="On top of the plan" />

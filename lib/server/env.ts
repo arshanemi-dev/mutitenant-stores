@@ -19,6 +19,14 @@ const schema = z.object({
   DATA_ENCRYPTION_KEY: z.string().min(40).default(devDefault('ZGV2LWRhdGEta2V5LWNoYW5nZS1tZS0wMTIzNDU2Nzg5YWI=')!),
   CRON_SECRET: z.string().min(16).optional(),
   STORAGE_DIR: z.string().default('.data/uploads'),
+  /** Cloudflare R2 — used for stores the master admin sets to "Cloudflare R2". */
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  R2_BUCKET: z.string().optional(),
+  R2_ENDPOINT: z.url().optional().or(z.literal('').transform(() => undefined)),
+  /** Optional public address of the bucket (custom domain or r2.dev). Empty = photos go through /media/r2/…. */
+  R2_PUBLIC_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
   MSG91_AUTH_KEY: z.string().optional(),
   MSG91_WHATSAPP_NUMBER: z.string().optional(),
   MSG91_WA_OTP_TEMPLATE: z.string().optional(),

@@ -11,13 +11,16 @@ import { NextResponse, type NextRequest } from 'next/server'
 const APP_HOST = (process.env.APP_HOST ?? 'app.localhost:3030').toLowerCase()
 const PLATFORM = (process.env.PLATFORM_DOMAIN ?? 'localhost:3030').toLowerCase()
 const isDev = process.env.NODE_ENV !== 'production'
+// Photos of Cloudflare R2 stores may come straight from the bucket's public address.
+const R2_ORIGIN = (() => { try { return process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).origin : '' } catch { return '' } })()
 
 function csp(nonce: string) {
   return [
     `default-src 'self'`,
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? ` 'unsafe-eval'` : ''}`,
     `style-src 'self' 'unsafe-inline'`,
-    `img-src 'self' blob: data:`,
+    `img-src 'self' blob: data:${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
+    `media-src 'self'${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
     `font-src 'self'`,
     `connect-src 'self'${isDev ? ' ws: wss:' : ''}`,
     `object-src 'none'`,

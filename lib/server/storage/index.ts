@@ -1,46 +1,28 @@
 import 'server-only'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import path from 'node:path'
 import sharp from 'sharp'
 import { ApiError } from '../api'
-import { env } from '../env'
 import type { Db, Queryable } from '../db'
 import { lockStore } from '../repos/subscriptions'
 import type { StoreRow } from '../repos/stores'
+import { asFiles, deleteFiles, fileFromUrl, getFile, imageKey, logoKey, mediaUrl, providerForStore, putFile, type StoredFile } from './providers'
 
 // Files (plans/12-storage-and-quotas.md). Every stored file is a row in storage_objects, so a
-// store's usage is one SUM. This build ships the "local" provider (disk, for dev and single
-// servers); Supabase Storage and Cloudflare R2 plug in behind the same three functions.
+// store's usage is one SUM. Where a NEW file goes follows the store's storage setting from the
+// master panel: own storage (local disk) or Cloudflare R2 — see ./providers.ts.
+
+export { asFiles, deleteFiles, getFile, mediaUrl, r2Configured } from './providers'
+export type { StoredFile } from './providers'
 
 export const MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 export const MAX_PHOTOS = 5
 export const IMAGE_WIDTHS = [400, 1000, 2000] as const
 export const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/heic', 'image/heif']
 
-// Uploads live outside the code, so tell the bundler not to trace this folder into the build.
-const root = () => path.resolve(/*turbopackIgnore: true*/ process.cwd(), env.STORAGE_DIR)
-
-function fileFor(key: string) {
-  if (!/^[a-z0-9][a-z0-9/_.-]*$/i.test(key) || key.includes('..')) throw new ApiError(400, 'Bad file name')
-  const full = path.resolve(/*turbopackIgnore: true*/ root(), key)
-  if (!full.startsWith(root() + path.sep)) throw new ApiError(400, 'Bad file name')
-  return full
-}
-
-export async function putObject(key: string, bytes: Buffer | Uint8Array) {
-  const file = fileFor(key)
-  await mkdir(path.dirname(file), { recursive: true })
-  await writeFile(file, bytes)
-}
-export const getObject = (key: string) => readFile(fileFor(key))
-export const deleteObject = (key: string) => rm(fileFor(key), { force: true })
-export const mediaUrl = (key: string) => `/media/${key}`
-
-/** For the bill PDF: a /media/… image as PNG bytes (jsPDF can't read WebP). */
+/** For the bill PDF: a saved image URL as PNG bytes (jsPDF can't read WebP). */
 export async function readMedia(url: string, as: 'png'): Promise<Uint8Array> {
-  if (!url.startsWith('/media/')) throw new Error('Not a media URL')
-  const buf = await getObject(url.slice('/media/'.length))
-  return new Uint8Array(await sharp(buf).resize(256, 256, { fit: 'inside' }).toFormat(as).toBuffer())
+  const f = fileFromUrl(url)
+  if (!f) throw new Error('Not a media URL')
+  return new Uint8Array(await sharp(await getFile(f)).resize(256, 256, { fit: 'inside' }).toFormat(as).toBuffer())
 }
 
 // ── Quota ─────────────────────────────────────────────────────────────────────
@@ -80,6 +62,7 @@ export type UploadKind = 'product_image' | 'logo'
 export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: UploadKind; productId?: string; galleryId?: string; bytes: number; contentType: string }) {
   if (t.bytes <= 0 || t.bytes > MAX_UPLOAD_BYTES) throw new ApiError(413, 'Each photo can be at most 30 MB')
   if (!ACCEPTED_TYPES.includes(t.contentType.toLowerCase())) throw new ApiError(415, 'Use a JPG, PNG, WebP or HEIC photo')
+  providerForStore(store) // stops here if the store is set to cloud storage the server can't reach
   return db.tx(async (q) => {
     await lockStore(q, store.id)
     if (t.kind === 'product_image') {
@@ -162,8 +145,16 @@ export async function saveProductImage(db: Db, store: StoreRow, o: { productId: 
   const variants = await toWebpVariants(o.input, IMAGE_WIDTHS)
   const total = variants.reduce((s, v) => s + v.data.byteLength, 0)
   const imageId = crypto.randomUUID()
-  const keys = variants.map((v) => `p/${store.id}/${imageId}-${v.width}.webp`)
-  await Promise.all(variants.map((v, i) => putObject(keys[i], v.data)))
+  const provider = providerForStore(store)
+  const files: StoredFile[] = variants.map((v) => ({ provider, key: imageKey(provider, store, imageId, v.width) }))
+  try {
+    await Promise.all(variants.map((v, i) => putFile(files[i], v.data)))
+  } catch (e) {
+    await deleteFiles(files)
+    if (e instanceof ApiError) throw e
+    console.error('[storage] upload failed', provider, e)
+    throw new ApiError(502, 'Could not save the photo to storage. Please try again.')
+  }
   try {
     return await db.tx(async (q) => {
       await lockStore(q, store.id)
@@ -174,11 +165,11 @@ export async function saveProductImage(db: Db, store: StoreRow, o: { productId: 
       const ids: string[] = []
       for (const [i, v] of variants.entries()) {
         const [r] = await q.query<{ id: string }>(
-          `insert into storage_objects (store_id, provider, object_key, bytes, kind, status, meta) values ($1, 'local', $2, $3, 'product_image', 'stored', $4::jsonb) returning id`,
-          [store.id, keys[i], v.data.byteLength, JSON.stringify({ imageId, width: v.width })])
+          `insert into storage_objects (store_id, provider, object_key, bytes, kind, status, meta) values ($1, $2, $3, $4, 'product_image', 'stored', $5::jsonb) returning id`,
+          [store.id, provider, files[i].key, v.data.byteLength, JSON.stringify({ imageId, width: v.width })])
         ids.push(r.id)
       }
-      const urls = Object.fromEntries(variants.map((v, i) => [String(v.width), mediaUrl(keys[i])]))
+      const urls = Object.fromEntries(variants.map((v, i) => [String(v.width), mediaUrl(provider, files[i].key)]))
       const largest = variants[variants.length - 1]
       const [img] = await q.query<any>(
         `insert into product_images (id, store_id, product_id, gallery_id, storage_object_ids, variants, width, height, bytes, alt, position)
@@ -188,24 +179,24 @@ export async function saveProductImage(db: Db, store: StoreRow, o: { productId: 
       return img
     })
   } catch (e) {
-    await Promise.all(keys.map((k) => deleteObject(k)))
+    await deleteFiles(files)
     throw e
   }
 }
 
 export async function deleteProductImage(db: Db, storeId: string, imageId: string) {
-  const keys = await db.tx(async (q) => {
+  const files = await db.tx(async (q) => {
     const [img] = await q.query<{ gallery_id: string; storage_object_ids: string[] }>(
       'delete from product_images where store_id = $1 and id = $2 returning gallery_id, storage_object_ids', [storeId, imageId])
     if (!img) throw new ApiError(404, 'Photo not found')
-    const objs = await q.query<{ object_key: string }>(
-      `update storage_objects set status = 'deleted' where store_id = $1 and id = any($2::uuid[]) returning object_key`, [storeId, toPgUuids(img.storage_object_ids)])
+    const objs = await q.query<{ provider: string; object_key: string }>(
+      `update storage_objects set status = 'deleted' where store_id = $1 and id = any($2::uuid[]) returning provider, object_key`, [storeId, toPgUuids(img.storage_object_ids)])
     // Close the gap so positions stay 0..n-1 (the first photo is the cover).
     const rest = await q.query<{ id: string }>('select id from product_images where store_id = $1 and gallery_id = $2 order by position', [storeId, img.gallery_id])
     for (const [i, r] of rest.entries()) await q.query('update product_images set position = $2 where id = $1', [r.id, i])
-    return objs.map((o) => o.object_key)
+    return asFiles(objs)
   })
-  await Promise.all(keys.map((k) => deleteObject(k).catch(() => undefined)))
+  await deleteFiles(files)
 }
 
 /** New order for one gallery. The list must hold exactly that gallery's photos. */
@@ -225,38 +216,43 @@ const toPgUuids = (ids: string[] | string) => (Array.isArray(ids) ? `{${ids.join
 export async function saveLogo(db: Db, store: StoreRow, input: Buffer) {
   const variants = await toWebpVariants(input, [512])
   const id = crypto.randomUUID()
-  const key = `l/${store.id}/${id}-512.webp`
-  await putObject(key, variants[0].data)
+  const provider = providerForStore(store)
+  const file: StoredFile = { provider, key: logoKey(provider, store, id) }
+  try {
+    await putFile(file, variants[0].data)
+  } catch (e) {
+    console.error('[storage] logo upload failed', provider, e)
+    throw new ApiError(502, 'Could not save the logo to storage. Please try again.')
+  }
+  const url = mediaUrl(provider, file.key)
   const old = await db.tx(async (q) => {
     await lockStore(q, store.id)
     assertQuota(await storageUsage(q, store), variants[0].data.byteLength)
     const [obj] = await q.query<{ id: string }>(
-      `insert into storage_objects (store_id, provider, object_key, bytes, kind, status) values ($1, 'local', $2, $3, 'logo', 'stored') returning id`,
-      [store.id, key, variants[0].data.byteLength])
-    const prev = await q.query<{ object_key: string }>(
-      `update storage_objects set status = 'deleted' where store_id = $1 and kind = 'logo' and status = 'stored' and id <> $2 returning object_key`, [store.id, obj.id])
+      `insert into storage_objects (store_id, provider, object_key, bytes, kind, status) values ($1, $2, $3, $4, 'logo', 'stored') returning id`,
+      [store.id, provider, file.key, variants[0].data.byteLength])
+    const prev = await q.query<{ provider: string; object_key: string }>(
+      `update storage_objects set status = 'deleted' where store_id = $1 and kind = 'logo' and status = 'stored' and id <> $2 returning provider, object_key`, [store.id, obj.id])
     await q.query(
       `insert into store_settings (store_id, profile) values ($1, jsonb_build_object('logoUrl', $2::text))
-       on conflict (store_id) do update set profile = store_settings.profile || jsonb_build_object('logoUrl', $2::text)`, [store.id, mediaUrl(key)])
-    return prev.map((p) => p.object_key)
-  })
-  await Promise.all(old.map((k) => deleteObject(k).catch(() => undefined)))
-  return { url: mediaUrl(key) }
+       on conflict (store_id) do update set profile = store_settings.profile || jsonb_build_object('logoUrl', $2::text)`, [store.id, url])
+    return asFiles(prev)
+  }).catch(async (e) => { await deleteFiles([file]); throw e })
+  await deleteFiles(old)
+  return { url }
 }
 
 export async function removeLogo(db: Db, storeId: string) {
   const old = await db.tx(async (q) => {
-    const prev = await q.query<{ object_key: string }>(`update storage_objects set status = 'deleted' where store_id = $1 and kind = 'logo' and status = 'stored' returning object_key`, [storeId])
+    const prev = await q.query<{ provider: string; object_key: string }>(`update storage_objects set status = 'deleted' where store_id = $1 and kind = 'logo' and status = 'stored' returning provider, object_key`, [storeId])
     await q.query(`update store_settings set profile = profile - 'logoUrl' where store_id = $1`, [storeId])
-    return prev.map((p) => p.object_key)
+    return asFiles(prev)
   })
-  await Promise.all(old.map((k) => deleteObject(k).catch(() => undefined)))
+  await deleteFiles(old)
 }
 
-/** Cron: free space held by uploads that never arrived. */
+/** Cron: free space held by uploads that never arrived (raw bytes are never kept, so only rows change). */
 export async function sweepReservations(db: Db) {
-  const rows = await db.query<{ object_key: string }>(
-    `update storage_objects set status = 'deleted' where status = 'reserved' and reserved_until < now() returning object_key`)
-  await Promise.all(rows.map((r) => deleteObject(r.object_key).catch(() => undefined)))
+  const rows = await db.query(`update storage_objects set status = 'deleted' where status = 'reserved' and reserved_until < now() returning id`)
   return rows.length
 }
