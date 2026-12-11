@@ -17,7 +17,7 @@ The settings are in **`.env.vercel.local`** (git-ignored, never commit it). It a
 3. Open `db/supabase/02_start_data.sql`. Change the master admin name, email and mobile at the top. Then run it.
 4. Click **Connect** (top bar), then **Transaction pooler**, and copy the URI. It uses port 6543.
 5. In `.env.vercel.local`, replace the whole `DATABASE_URL=` line with that URI. Put your database password in place of `[YOUR-PASSWORD]`.
-   - The host already in the file is a guess. Use the one Supabase shows you.
+   - Copy it exactly from Supabase. The server part (for example `aws-1-ap-south-1.pooler.supabase.com`) changes from project to project; a wrong one gives "tenant/user … not found".
    - If the password has `@ # / ?` in it, reset it in Supabase to letters and numbers only.
 
 More detail is in `db/supabase/README.md`.

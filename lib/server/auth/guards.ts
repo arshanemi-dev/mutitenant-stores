@@ -1,5 +1,6 @@
 import 'server-only'
 import { cache } from 'react'
+import { cookies } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { ApiError } from '../api'
 import { getDb } from '../db'
@@ -15,6 +16,9 @@ export type PanelUser = {
 }
 
 export const getPanelUser = cache(async (): Promise<PanelUser | null> => {
+  // Read the cookie BEFORE opening the database: this marks the page as per-request, so
+  // `next build` never pre-renders a panel page (and never needs the database to build).
+  await cookies()
   const db = await getDb()
   const s = (await readSession(db, 'admin')) // master and admin share the panel cookie
   if (!s) return null
