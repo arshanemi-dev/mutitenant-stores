@@ -13,7 +13,7 @@ const WORDS = 20
 
 /**
  * Theme 2 ("quick order") — a whole product in one card, no product page:
- * photos → title (1 line) → description (1 line, More details) → colour → sizes → [price | Add to cart → − qty +].
+ * photos → title (1 line) → description (1 line, More details) → [colours | sizes] → [price | Add to cart → − qty +].
  */
 export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote: string }) {
   const cart = useCart()
@@ -116,7 +116,8 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           </button>
         </div>
 
-        {/* Option levels: colour first, sizes (last level) after it */}
+        {/* One row: colours on the left, sizes on the right */}
+        <div className="flex items-start justify-between gap-3">
         {p.levels.map((lvl, d) => {
           if (d === p.levels.length - 1 && p.levels.length > 1) return null
           const opts = children.get(d === 0 ? null : path[d - 1]) ?? []
@@ -124,19 +125,19 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           const selected = byId.get(path[d])
           const isLast = d === p.levels.length - 1
           return (
-            <div key={d}>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={lvl.name}>
+            <div key={d} className="min-w-0 flex-1">
+              <p className="mb-2 truncate text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={lvl.name}>
                 {opts.map((o) => {
                   const on = path[d] === o.id
                   const none = !hasStock(o.id)
                   const qtyHere = isLast ? cart.qtyOf(p.id, o.id) : 0
                   if (lvl.kind === 'color' && o.colorHex) return (
                     <button key={o.id} type="button" role="radio" aria-checked={on} title={o.value} aria-label={`${o.value}${none ? ' (out of stock)' : ''}`} onClick={() => choose(d, o.id)}
-                      className={cn('relative grid size-10 place-items-center rounded-full border-2 transition', on ? 'border-st-primary' : 'border-transparent hover:border-st-border')}>
-                      <span className={cn('size-7 rounded-full ring-1 ring-black/10', none && 'opacity-40')} style={{ background: o.colorHex }} />
+                      className={cn('relative grid size-9 place-items-center rounded-full border-2 transition', on ? 'border-st-primary' : 'border-transparent hover:border-st-border')}>
+                      <span className={cn('size-6 rounded-full ring-1 ring-black/10', none && 'opacity-40')} style={{ background: o.colorHex }} />
                       {on && <Check className="absolute size-3.5 text-white mix-blend-difference" strokeWidth={3} />}
-                      {none && <span className="absolute h-0.5 w-8 rotate-45 rounded bg-st-muted" />}
+                      {none && <span className="absolute h-0.5 w-7 rotate-45 rounded bg-st-muted" />}
                     </button>
                   )
                   const oPrice = isLast ? effectivePrice(o.id, byId, p.basePricePaise).pricePaise : null
@@ -163,24 +164,24 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           const selected = byId.get(path[d])
           const isLast = d === p.levels.length - 1
           return (
-            <div key={d}>
+            <div key={d} className="max-w-[55%] shrink-0 text-right">
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={lvl.name}>
+              <div className="flex flex-wrap justify-end gap-1.5" role="radiogroup" aria-label={lvl.name}>
                 {opts.map((o) => {
                   const on = path[d] === o.id
                   const none = !hasStock(o.id)
                   const qtyHere = isLast ? cart.qtyOf(p.id, o.id) : 0
                   if (lvl.kind === 'color' && o.colorHex) return (
                     <button key={o.id} type="button" role="radio" aria-checked={on} title={o.value} aria-label={`${o.value}${none ? ' (out of stock)' : ''}`} onClick={() => choose(d, o.id)}
-                      className={cn('relative grid size-10 place-items-center rounded-full border-2 transition', on ? 'border-st-primary' : 'border-transparent hover:border-st-border')}>
-                      <span className={cn('size-7 rounded-full ring-1 ring-black/10', none && 'opacity-40')} style={{ background: o.colorHex }} />
+                      className={cn('relative grid size-9 place-items-center rounded-full border-2 transition', on ? 'border-st-primary' : 'border-transparent hover:border-st-border')}>
+                      <span className={cn('size-6 rounded-full ring-1 ring-black/10', none && 'opacity-40')} style={{ background: o.colorHex }} />
                       {on && <Check className="absolute size-3.5 text-white mix-blend-difference" strokeWidth={3} />}
-                      {none && <span className="absolute h-0.5 w-8 rotate-45 rounded bg-st-muted" />}
+                      {none && <span className="absolute h-0.5 w-7 rotate-45 rounded bg-st-muted" />}
                     </button>
                   )
                   return (
                     <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => choose(d, o.id)} disabled={isLast && none}
-                      className={cn('relative min-w-[3.5rem] rounded-st border px-3 py-1.5 text-center text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40',
+                      className={cn('relative h-9 min-w-9 rounded-st border px-2 text-center text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40',
                         on ? 'border-st-primary bg-st-primary text-st-on-primary' : 'border-st-border bg-st-bg hover:border-st-text')}>
                       <span className={cn(isLast && none && 'line-through')}>{o.value}</span>
                       {qtyHere > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-5 place-items-center rounded-full bg-st-accent px-1 text-[10px] font-bold leading-5 text-st-on-accent">{qtyHere}</span>}
@@ -191,6 +192,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
             </div>
           )
         })}
+        </div>
 
         {/* Bottom row: price on the left (changes with the size picked), Add to cart on the right */}
         <div className="mt-auto flex items-center justify-between gap-3 border-t border-st-border pt-4">
