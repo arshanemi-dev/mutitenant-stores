@@ -59,6 +59,9 @@ export async function openPostgres(url: string): Promise<Db> {
     types: {
       num: { to: 0, from: [INT8, NUMERIC], serialize: (x: unknown) => String(x), parse: (x: string) => Number(x) },
       day: { to: 0, from: [DATE], serialize: (x: unknown) => String(x), parse: (x: string) => x },
+      // The app passes json/jsonb params already as JSON text (JSON.stringify), like PGlite wants.
+      // The built-in serializer would stringify them again and save a JSON *string* instead of an object.
+      json: { to: 114, from: [114, 3802], serialize: (x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x)), parse: (x: string) => JSON.parse(x) },
     },
   })
   const wrap = (s: any): Queryable => ({
