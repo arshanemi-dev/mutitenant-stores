@@ -9,6 +9,7 @@ import { defaultPrefix, financialYear, formatBillNo } from '@/lib/shared/billNum
 import { ageBucket, allocateOldestFirst, paymentStatusFor } from '@/lib/shared/allocation'
 import { contrastRatio, normalizeTheme, themeCssVars } from '@/lib/shared/theme'
 import { checkStoreSlug, normalizeMobile, slugify } from '@/lib/shared/text'
+import { isDemoMobile } from '@/lib/shared/demo'
 
 describe('money', () => {
   it('formats Indian style', () => {
@@ -171,5 +172,15 @@ describe('text', () => {
     expect(checkStoreSlug('app')).toMatch(/reserved/)
     expect(checkStoreSlug('Bad Slug')).toBeTruthy()
     expect(slugify('Cotton Kurti – Red!')).toBe('cotton-kurti-red')
+  })
+})
+
+describe('demo mobiles', () => {
+  it('only the seed range +91 90000000xx counts as demo', () => {
+    expect(isDemoMobile('+919000000002')).toBe(true)
+    expect(isDemoMobile('+919000000013')).toBe(true)
+    expect(isDemoMobile('+919000000123')).toBe(false)
+    expect(isDemoMobile('+919811122233')).toBe(false)
+    expect(isDemoMobile('919000000002')).toBe(false)
   })
 })

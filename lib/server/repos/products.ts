@@ -111,9 +111,20 @@ async function writeTree(q: Queryable, storeId: string, productId: string, input
     if (isLeaf && stock !== before) {
       const delta = (stock ?? 0) - (before ?? 0)
       if (delta !== 0) {
-        await q.query(`insert into inventory_movements (store_id, node_id, delta, reason, ref_type, note, actor_id) values ($1, $2, $3, $4, 'product', $5, $6)`,
-          [storeId, n.id, delta, before === null ? 'opening' : 'adjust', before === null ? 'Opening stock' : 'Changed in product editor', actorId])
+        await q.query(`insert into inventory_movements (store_id, product_id, node_id, delta, reason, ref_type, note, actor_id, stock_after) values ($1, $2, $3, $4, $5, 'product', $6, $7, $8)`,
+          [storeId, productId, n.id, delta, before === null ? 'opening' : 'adjust', before === null ? 'Opening stock' : 'Changed in product editor', actorId, stock])
       }
+    }
+  }
+  // A product with no options keeps its own stock (null = not tracked). With options, stock lives on each item.
+  const [prod] = await q.query<{ stock: number | null }>('select stock from products where store_id = $1 and id = $2', [storeId, productId])
+  const nextStock = input.levels.length ? null : input.stock ?? null
+  const prevStock = prod?.stock ?? null
+  if (nextStock !== prevStock) {
+    await q.query('update products set stock = $3 where store_id = $1 and id = $2', [storeId, productId, nextStock])
+    if (nextStock !== null) {
+      await q.query(`insert into inventory_movements (store_id, product_id, node_id, delta, reason, ref_type, note, actor_id, stock_after) values ($1, $2, null, $3, $4, 'product', $5, $6, $7)`,
+        [storeId, productId, nextStock - (prevStock ?? 0), prevStock === null ? 'opening' : 'adjust', prevStock === null ? 'Opening stock' : 'Changed in product editor', actorId, nextStock])
     }
   }
   return goneFiles
@@ -286,4 +297,56 @@ export async function getStoreProduct(q: Queryable, storeId: string, slug: strin
      from product_nodes where store_id = $1 and product_id = $2 order by depth, position`, [storeId, p.id])
   const images = await listImages(q, storeId, p.id)
   return { product: p, levels, nodes, images }
+}
+
+// ── Theme 2 ("quick order"): the whole catalog on one page, each product complete ──────
+export type QuickProduct = {
+  id: string; slug: string; title: string; sku: string; descriptionHtml: string; descriptionText: string
+  basePricePaise: number; mrpPaise: number | null; gstRate: number; hsn: string | null; unit: string; minOrderQty: number; stock: number | null
+  levels: Array<{ name: string; kind: string }>; nodes: TreeNode[]
+  images: Array<{ id: string; galleryId: string; position: number; variants: Record<string, string>; alt: string | null }>
+}
+
+const htmlText = (html: string) => html.replace(/<\/(p|li|h3|h4)>/gi, ' ').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+
+export async function listStoreCatalog(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; slug?: string }): Promise<QuickProduct[]> {
+  const params: unknown[] = [storeId, o.limit]
+  let where = 'true'
+  if (o.search) { params.push(`%${o.search.toLowerCase()}%`); where += ` and (lower(title) like $${params.length} or lower(sku) like $${params.length})` }
+  if (o.slug) { params.push(o.slug); where += ` and slug = $${params.length}` }
+  const products = await q.query<any>(
+    `with visible as (select * from products where store_id = $1 and status = 'active' order by position desc, created_at desc limit $2)
+     select id, slug, title, sku, description_html, base_price_paise, mrp_paise, gst_rate, hsn, unit, min_order_qty, stock, position, created_at from visible where ${where}
+     order by position desc, created_at desc`, params)
+  if (!products.length) return []
+  const ids = `{${products.map((p) => p.id).join(',')}}`
+  const [levels, nodes, images] = await Promise.all([
+    q.query<any>('select product_id, depth, name, kind from product_levels where store_id = $1 and product_id = any($2::uuid[]) order by depth', [storeId, ids]),
+    q.query<any>(
+      `select product_id, id, parent_id as "parentId", depth, value, color_hex as "colorHex", price_paise as "pricePaise", sku, stock, is_active as "isActive", position
+       from product_nodes where store_id = $1 and product_id = any($2::uuid[]) order by depth, position`, [storeId, ids]),
+    q.query<any>(
+      `select product_id, id, gallery_id as "galleryId", position, variants, alt from product_images where store_id = $1 and product_id = any($2::uuid[]) order by gallery_id, position`, [storeId, ids]),
+  ])
+  const byProduct = <T extends { product_id: string }>(rows: T[]) => {
+    const m = new Map<string, T[]>()
+    for (const r of rows) { const l = m.get(r.product_id) ?? []; l.push(r); m.set(r.product_id, l) }
+    return m
+  }
+  const L = byProduct(levels), N = byProduct(nodes), I = byProduct(images)
+  const out: QuickProduct[] = products.map((p) => ({
+    id: p.id, slug: p.slug, title: p.title, sku: p.sku, descriptionHtml: p.description_html, descriptionText: htmlText(p.description_html),
+    basePricePaise: Number(p.base_price_paise), mrpPaise: p.mrp_paise == null ? null : Number(p.mrp_paise), gstRate: Number(p.gst_rate), hsn: p.hsn, unit: p.unit,
+    minOrderQty: p.min_order_qty, stock: p.stock == null ? null : Number(p.stock),
+    levels: (L.get(p.id) ?? []).map((l) => ({ name: l.name, kind: l.kind })),
+    nodes: (N.get(p.id) ?? []).map((n) => ({ id: n.id, parentId: n.parentId, depth: n.depth, value: n.value, colorHex: n.colorHex, sku: n.sku, isActive: n.isActive, position: n.position,
+      pricePaise: n.pricePaise == null ? null : Number(n.pricePaise), stock: n.stock == null ? null : Number(n.stock) })),
+    images: (I.get(p.id) ?? []).map((i) => ({ id: i.id, galleryId: i.galleryId, position: i.position, variants: i.variants, alt: i.alt })),
+  }))
+  if (o.sort === 'price_asc' || o.sort === 'price_desc') {
+    const low = (p: QuickProduct) => priceRange(p.nodes, p.basePricePaise)[0]
+    out.sort((a, b) => (o.sort === 'price_asc' ? low(a) - low(b) : low(b) - low(a)))
+  }
+  return out
 }

@@ -5,10 +5,27 @@ A multi-store wholesale platform (Next.js 16). One app serves three parts:
 | Part | Where (local) | Who |
 |---|---|---|
 | Master admin panel | `http://app.localhost:3030/master` | Platform owner: admins, companies, stores, plans, payments, storage |
-| Store admin panel | `http://app.localhost:3030/admin` | Store owner: products, orders, customers, dues, settings, seller managers |
-| Storefront | `http://{slug}.localhost:3030` | Customers: catalog, cart, OTP login, checkout, bills, order history |
+| Store admin panel | `http://app.localhost:3030/admin` | Store owner: products, inventory, open orders & bills, customers, dues, settings, seller managers |
+| Storefront | `http://{slug}.localhost:3030` | Customers: catalog (Theme 1 or 2), cart → share → open order, confirm, bills, order history |
 
-The full design is in [`plans/`](plans/README.md).
+The full design is in [`plans/`](plans/README.md). How ordering, themes and inventory work: [`plans/16-quotes-themes-inventory.md`](plans/16-quotes-themes-inventory.md).
+
+### How a buyer orders (quotation flow)
+
+1. The buyer adds products to the cart, then taps **Share** (mobile number + WhatsApp code the first time; after that they stay logged in).
+2. The cart becomes their **open order** (ORD-00012). More "Add to cart" goes into it. The seller is told on WhatsApp.
+3. The seller opens it in the admin panel: changes quantity, rate, % off per product, adds/removes products, gives a
+   discount on the whole order (% or ₹, spread over every product), writes a note, saves and shares it back.
+4. The buyer can change quantities (not prices), share the link as a quotation, and **Confirm** (details are asked only once).
+5. The seller saves the **invoice number** (the next number is filled in; it can be changed) and the bill PDF is made —
+   details only, no bank account or payment QR. Share it on WhatsApp or download it.
+
+### Store themes
+
+Each store uses **Theme 1 · Classic** (catalog grid + product pages) or **Theme 2 · Quick order** (one page; every product
+shows photos, colours, sizes with prices, a short description with "More details", and Add to cart → − qty +).
+The store owner sets it in Settings → Theme & fonts; the master admin can set it (and all store settings) from the
+store's page in the master panel.
 
 ## Run it
 
@@ -58,7 +75,12 @@ npm run build
 ## Production settings
 
 Copy `.env.example` to `.env.local` and fill it in. In production the app refuses to start without
-strong secrets. Set `DATABASE_URL` to a Postgres URL (Supabase works; use the pooler URL).
+strong secrets.
+
+**Database:** the app has its own Supabase project. Run the SQL files in [`db/supabase/`](db/supabase/README.md)
+(`01_schema.sql`, then `02_start_data.sql` with your master admin details), then set `DATABASE_URL` to the
+Supabase *Transaction pooler* URI. The app uses only `DATABASE_URL`; Supabase's API keys are not needed, and the
+schema locks that API out. After adding a migration, run `npm run db:sql` to rebuild `01_schema.sql`.
 
 Cloudflare R2: set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` (and optionally
 `R2_PUBLIC_URL`, the bucket's public address, so photos load straight from Cloudflare). Then pick

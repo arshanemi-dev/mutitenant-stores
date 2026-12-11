@@ -9,6 +9,11 @@ import { Card, EmptyState } from '@/components/ui/Card'
 import { AutoRefresh } from './AutoRefresh'
 
 export const metadata = { title: 'Dev inbox' }
+
+// Messages saved under an older DATA_ENCRYPTION_KEY can't be opened any more: show the masked number.
+const recipient = (m: { to_enc: string; to_masked: string }) => {
+  try { return decrypt(m.to_enc) } catch { return m.to_masked }
+}
 export const dynamic = 'force-dynamic'
 
 // Development only: shows the WhatsApp / SMS / email messages the app would send.
@@ -33,7 +38,7 @@ export default async function DevOutbox() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={m.channel === 'email' ? 'blue' : 'green'}>{m.channel}</Badge>
                 <span className="text-sm font-medium">{m.template}</span>
-                <span className="text-sm text-zinc-500">→ {isDev ? decrypt(m.to_enc) : m.to_masked}</span>
+                <span className="text-sm text-zinc-500">→ {recipient(m)}</span>
               </div>
               {m.template === 'otp' ? (
                 <p className="mt-2 text-sm">Code: <span className="rounded-md bg-zinc-900 px-2 py-0.5 font-mono text-base font-semibold tracking-[0.3em] text-white">{m.payload.code}</span> <span className="ml-2 text-zinc-500">({m.payload.purpose})</span></p>

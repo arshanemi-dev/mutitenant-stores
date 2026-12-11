@@ -27,7 +27,8 @@ export default async function Dashboard({ params }: { params: Promise<{ store: s
         <Stat label="Sales today" value={formatINR(Number(kpi.today_paise), { decimals: false })} sub={`${kpi.today_orders} order${kpi.today_orders === 1 ? '' : 's'}`} icon={<TrendingUp className="size-5" />} />
         <Stat label="This month" value={formatINR(Number(kpi.month_paise), { decimals: false })} sub={`${kpi.month_orders} orders · all time ${formatINR(Number(kpi.all_paise), { decimals: false })}`} icon={<IndianRupee className="size-5" />} tone="emerald" />
         <Stat label="Money to collect" value={formatINR(Math.max(0, Number(kpi.receivable_paise)), { decimals: false })} sub={`${formatINR(Number(kpi.collected_month_paise), { decimals: false })} collected this month`} icon={<Wallet className="size-5" />} tone="amber" href={`${base}/accounts`} />
-        <Stat label="Orders to ship" value={kpi.to_ship} sub="New, confirmed or packed" icon={<PackageCheck className="size-5" />} tone="sky" href={`${base}/orders?status=open`} />
+        <Stat label="Waiting for you" value={kpi.pending + kpi.to_bill} sub={`${kpi.pending} open order${kpi.pending === 1 ? '' : 's'} · ${kpi.to_bill} to bill · ${kpi.to_ship} to ship`} icon={<PackageCheck className="size-5" />} tone="sky"
+          href={`${base}/orders?status=${kpi.pending ? 'pending' : kpi.to_bill ? 'to_bill' : 'open'}`} />
       </div>
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">

@@ -28,7 +28,7 @@ export default async function EditProduct({ params }: { params: Promise<{ store:
       <ProductEditor key={p.updated_at} storeSlug={store.slug} storeUrl={p.status === 'active' ? storeUrl(host, `/p/${p.slug}`) : null} initial={{
         id: p.id, updatedAt: new Date(p.updated_at).toISOString(), status: p.status, sku: p.sku, title: p.title, descriptionHtml: p.description_html, gstRate: Number(p.gst_rate),
         hsn: p.hsn ?? '', unit: p.unit, minOrderQty: p.min_order_qty, basePricePaise: Number(p.base_price_paise), mrpPaise: p.mrp_paise == null ? null : Number(p.mrp_paise),
-        lowStockAt: p.low_stock_at, levels: data.levels.map((l: any) => ({ name: l.name, kind: l.kind })),
+        lowStockAt: p.low_stock_at, stock: p.stock == null ? null : Number(p.stock), levels: data.levels.map((l: any) => ({ name: l.name, kind: l.kind })),
         nodes: data.nodes.map((n) => ({ ...n, pricePaise: n.pricePaise == null ? null : Number(n.pricePaise) })), images: data.images,
       }} />
     </>

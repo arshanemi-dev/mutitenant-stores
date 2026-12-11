@@ -5,7 +5,8 @@ import { hashPassword } from '../repos/users'
 import { createStore } from '../repos/platform'
 import { createProduct } from '../repos/products'
 import { findOrCreateCustomer } from '../repos/customers'
-import { placeOrder, changeOrderStatus } from '../repos/orders'
+import { changeOrderStatus } from '../repos/orders'
+import { confirmOpenOrder, openOrderSummary, saveInvoice, sellerSaveQuote, startOpenOrder } from '../repos/quotes'
 import { recordPayment } from '../repos/accounts'
 import { getCompany, getStoreSettings, type StoreRow } from '../repos/stores'
 import { saveProductImage } from '../storage'
@@ -13,22 +14,26 @@ import { gstinCheckChar } from '@/lib/shared/gstin'
 import { autoSku } from '@/lib/shared/priceTree'
 import type { ProductInput } from '@/lib/shared/schemas'
 
-// Demo data for local development (SEED_DEMO=true). Runs once, on an empty database.
-//   Master admin: master@demo.local / Master@12345
-//   Store admin:  admin@demo.local  / Admin@12345   → store "demo" at http://demo.localhost:3030
+// Demo data (SEED_DEMO=true): one live store with products, photos, buyers, orders, bills and dues.
+// Runs while the store "demo" is missing, so it is safe on every start. It works on an empty
+// database (local PGlite) and on a real one that already has the start data
+// (db/supabase/02_start_data.sql): your master admin and plans are reused, never doubled.
+//   Master admin: yours if there is one, else master@demo.local / Master@12345
+//   Store admin:  admin@demo.local / Admin@12345   → store "demo" at http://demo.localhost:3030
+// All demo mobiles are +91 90000000xx: their codes and messages stay in the dev inbox (lib/shared/demo.ts).
 
 const withCheck = (first14: string) => first14 + gstinCheckChar(first14)
 const rupees = (r: number) => Math.round(r * 100)
 
 export async function seedDemoIfEmpty(db: Db) {
-  const [{ n }] = await db.query<{ n: number }>('select count(*)::int as n from platform_users')
-  if (n > 0) return
+  const [demo] = await db.query(`select 1 from stores where lower(slug) = 'demo'`)
+  if (demo) return
   console.info('[seed] creating demo data…')
 
-  const [master] = await db.query<{ id: string }>(
-    `insert into platform_users (role, name, email, mobile, password_hash, status, email_verified_at, mobile_verified_at)
-     values ('master_admin', 'Platform Owner', 'master@demo.local', '+919000000001', $1, 'active', now(), now()) returning id`,
-    [await hashPassword('Master@12345')])
+  const [existingMaster] = await db.query<{ id: string }>(
+    `select id from platform_users where role = 'master_admin' and status = 'active' order by created_at limit 1`)
+  const master = existingMaster ?? await findOrCreateUser(db, {
+    role: 'master_admin', name: 'Platform Owner', email: 'master@demo.local', mobile: '+919000000001', password: 'Master@12345' })
 
   const plans = [
     ['monthly', 'Monthly', 'monthly', 1, 999, 30, ['30 products live', 'Bills on WhatsApp', 'Customer dues and accounts']],
@@ -37,26 +42,26 @@ export async function seedDemoIfEmpty(db: Db) {
   ] as const
   const planIds: Record<string, string> = {}
   for (const [i, [code, name, period, months, price, max, features]] of plans.entries()) {
-    const [p] = await db.query<{ id: string }>(
+    const [have] = await db.query<{ id: string }>('select id from platform_plans where lower(code) = $1', [code])
+    const [p] = have ? [have] : await db.query<{ id: string }>(
       `insert into platform_plans (code, name, billing_period, period_months, price_paise, max_products, features, sort_order)
        values ($1, $2, $3, $4, $5, $6, $7::text[], $8) returning id`,
       [code, name, period, months, rupees(price), max, `{${features.map((f) => `"${f}"`).join(',')}}`, i])
     planIds[code] = p.id
   }
-  await db.query(`insert into platform_settings (key, value) values ('grace_days', '7'), ('reminder_days', '[7, 3, 1]')`)
+  await db.query(`insert into platform_settings (key, value) values ('grace_days', '7'), ('reminder_days', '[7, 3, 1]') on conflict (key) do nothing`)
 
-  const [admin] = await db.query<{ id: string }>(
-    `insert into platform_users (role, name, email, mobile, password_hash, status, email_verified_at, mobile_verified_at, created_by)
-     values ('admin', 'Rakesh Shah', 'admin@demo.local', '+919000000002', $1, 'active', now(), now(), $2) returning id`,
-    [await hashPassword('Admin@12345'), master.id])
+  const admin = await findOrCreateUser(db, {
+    role: 'admin', name: 'Rakesh Shah', email: 'admin@demo.local', mobile: '+919000000002', password: 'Admin@12345', createdBy: master.id })
   await db.query(
     `insert into admin_profiles (user_id, company_name, gstin, pan, address1, address2, city, state_code, pincode, business_mobile, business_email)
-     values ($1, 'Shree Textiles Pvt Ltd', $2, 'AABCS1234F', '12, Textile Market, Ring Road', 'Near Sahara Darwaja', 'Surat', '24', '395002', '+919000000002', 'accounts@shreetextiles.example')`,
+     values ($1, 'Shree Textiles Pvt Ltd', $2, 'AABCS1234F', '12, Textile Market, Ring Road', 'Near Sahara Darwaja', 'Surat', '24', '395002', '+919000000002', 'accounts@shreetextiles.example')
+     on conflict (user_id) do nothing`,
     [admin.id, withCheck('24AABCS1234F1Z')])
 
   const { id: storeId } = await createStore(db, {
     adminId: admin.id, name: 'Shree Textiles', slug: 'demo', planId: planIds.monthly, startDate: new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10),
-    payment: { kind: 'paid', mode: 'upi', reference: 'UPI-DEMO-001' }, storageMode: 'supabase', storageQuotaGb: 1,
+    payment: { kind: 'paid', mode: 'upi', reference: 'UPI-DEMO-001' }, storageMode: 'supabase', storageQuotaGb: 1, layout: 'classic',
   }, master.id)
 
   await db.query(
@@ -70,10 +75,9 @@ export async function seedDemoIfEmpty(db: Db) {
       }),
       JSON.stringify({ preset: 'clean', mode: 'light', primary: '#4F46E5', accent: '#F59E0B', font: 'jakarta', fontScale: 1, radius: 'soft' }),
       JSON.stringify({
-        title: 'Tax Invoice', prefix: 'ST', priceMode: 'exclusive', roundOff: true, accountName: 'Shree Textiles Pvt Ltd', accountNo: '50200012345678',
-        ifsc: 'HDFC0001234', bankName: 'HDFC Bank, Ring Road', upiId: 'shreetextiles@hdfcbank',
+        title: 'Tax Invoice', prefix: 'ST', priceMode: 'exclusive', roundOff: true,
         terms: '1. Goods once sold will not be taken back without approval.\n2. Payment within 30 days of the bill date.\n3. Subject to Surat jurisdiction.',
-        paymentNote: 'Please share the payment screenshot on WhatsApp.', sendToCustomer: true, sendToAdmin: true,
+        sendToCustomer: true, sendToAdmin: true,
       })])
   await db.query(`insert into seller_managers (store_id, name, mobile, verified_at, consent_at) values ($1, 'Dispatch desk', '+919000000003', now(), now())`, [storeId])
 
@@ -121,6 +125,7 @@ export async function seedDemoIfEmpty(db: Db) {
     const id = await createProduct(db, storeId, {
       sku: c.sku, title: c.title, descriptionHtml: c.desc, gstRate: c.gst, hsn: c.hsn, unit: c.unit ?? 'pcs', minOrderQty: c.moq ?? 1,
       basePricePaise: rupees(c.price), mrpPaise: c.mrp ? rupees(c.mrp) : null, lowStockAt: 5, status: 'active', levels, nodes,
+      stock: levels.length ? null : 60,
     }, admin.id)
     productIds[c.sku] = { id, leaves }
     const galleries = c.colors.length ? nodes.filter((n) => n.depth === 1).map((n) => ({ id: n.id, hex: n.colorHex!, name: n.value })) : [{ id, hex: '#C084FC', name: c.title }]
@@ -131,38 +136,69 @@ export async function seedDemoIfEmpty(db: Db) {
     }
   }
 
-  // ── Customers, orders, a payment ──
+  // ── Customers and orders through the quotation flow (plans/16) ──
   const settings = await getStoreSettings(db, store)
   const company = (await getCompany(db, admin.id))!
+  const ctx = { store, settings, company }
   const kavya = await findOrCreateCustomer(db, storeId, { mobile: '+919000000011' })
   const trendz = await findOrCreateCustomer(db, storeId, { mobile: '+919000000012' })
+  const riya = await findOrCreateCustomer(db, storeId, { mobile: '+919000000013' })
   const kavyaBuyer = { companyName: 'Kavya Fashion House', contactName: 'Kavya Patel', gstin: withCheck('24AAKFK5678L1Z'), email: 'kavya@example.com',
     billing: { address1: '201, Shivalik Plaza', address2: 'Ambawadi', city: 'Ahmedabad', stateCode: '24', pincode: '380015' }, shipping: null }
   const trendzBuyer = { companyName: 'Trendz Boutique', contactName: 'Arjun Rao', gstin: undefined, email: undefined,
     billing: { address1: 'Shop 7, Linking Road', address2: 'Bandra West', city: 'Mumbai', stateCode: '27', pincode: '400050' }, shipping: null }
-  const k = productIds['KRT-101'], s = productIds['SHT-210'], sr = productIds['SAR-330'], d = productIds['DPT-150']
-  const o1 = await placeOrder(db, { store, settings, company, customerId: kavya.id, mobile: kavya.mobile }, {
-    idempotencyKey: 'seed-order-0001-abcdef', buyer: kavyaBuyer, notes: 'Please pack sizes separately.',
-    items: [{ productId: k.id, nodeId: k.leaves[1], qty: 4 }, { productId: k.id, nodeId: k.leaves[2], qty: 4 }, { productId: d.id, nodeId: null, qty: 10 }],
-  })
-  const o2 = await placeOrder(db, { store, settings, company, customerId: trendz.id, mobile: trendz.mobile }, {
-    idempotencyKey: 'seed-order-0002-abcdef', buyer: trendzBuyer,
-    items: [{ productId: s.id, nodeId: s.leaves[0], qty: 3 }, { productId: sr.id, nodeId: sr.leaves[1], qty: 2 }],
-  })
-  await placeOrder(db, { store, settings, company, customerId: kavya.id, mobile: kavya.mobile }, {
-    idempotencyKey: 'seed-order-0003-abcdef', buyer: kavyaBuyer,
-    items: [{ productId: sr.id, nodeId: sr.leaves[0], qty: 1 }, { productId: k.id, nodeId: k.leaves[6], qty: 5 }],
-  })
-  // Make the first order look older, so the dues ageing has something to show.
-  await db.query(`update orders set placed_at = now() - interval '41 days' where id = $1`, [o1.orderId])
-  await changeOrderStatus(db, storeId, o1.orderId, 'confirmed', { type: 'admin', id: admin.id })
-  await changeOrderStatus(db, storeId, o1.orderId, 'packed', { type: 'admin', id: admin.id })
-  await changeOrderStatus(db, storeId, o1.orderId, 'dispatched', { type: 'admin', id: admin.id })
-  await changeOrderStatus(db, storeId, o1.orderId, 'delivered', { type: 'admin', id: admin.id })
+  const k = productIds['KRT-101'], s = productIds['SHT-210'], sr = productIds['SAR-330'], d = productIds['DPT-150'], pz = productIds['PLZ-140']
+  const versionOf = async (orderId: string) => (await db.query<{ version: number }>('select version from orders where id = $1', [orderId]))[0].version
+  /** The seller gives a % off the first line and a ₹ discount on the whole order. */
+  const sellerPrices = async (orderId: string, customerId: string, firstPct: number, orderOffRupees: number, note?: string) => {
+    const o = (await openOrderSummary(db, storeId, customerId))!
+    await sellerSaveQuote(db, ctx, orderId, admin.id, {
+      version: o.version, sellerNote: note,
+      lines: o.lines.map((l, i) => ({ id: l.itemId, productId: l.productId, nodeId: l.nodeId, qty: l.qty, unitPricePaise: l.unitPricePaise, discountPct: i === 0 ? firstPct : 0 })),
+      discount: orderOffRupees ? { kind: 'amount', value: rupees(orderOffRupees) } : { kind: 'none', value: 0 },
+    })
+  }
+
+  // 1. Kavya: quotation → seller discount → confirmed → bill → delivered (41 days ago, so dues ageing has data)
+  const o1 = await startOpenOrder(db, ctx, kavya, { idempotencyKey: 'seed-order-0001-abcdef',
+    items: [{ productId: k.id, nodeId: k.leaves[1], qty: 4 }, { productId: k.id, nodeId: k.leaves[2], qty: 4 }, { productId: d.id, nodeId: null, qty: 10 }] })
+  await sellerPrices(o1.orderId, kavya.id, 5, 100, 'Festival price. Dispatch within 2 days of confirmation.')
+  await confirmOpenOrder(db, ctx, kavya, o1.orderId, { version: await versionOf(o1.orderId), buyer: kavyaBuyer, notes: 'Please pack sizes separately.' })
+  await saveInvoice(db, ctx, o1.orderId, admin.id)
+  await db.query(`update orders set placed_at = now() - interval '41 days', confirmed_at = now() - interval '41 days' where id = $1`, [o1.orderId])
+  for (const st of ['confirmed', 'packed', 'dispatched', 'delivered'] as const) await changeOrderStatus(db, storeId, o1.orderId, st, { type: 'admin', id: admin.id })
+
+  // 2. Trendz (Maharashtra → IGST): confirmed at catalog prices, billed, seller confirmed it
+  const o2 = await startOpenOrder(db, ctx, trendz, { idempotencyKey: 'seed-order-0002-abcdef',
+    items: [{ productId: s.id, nodeId: s.leaves[0], qty: 3 }, { productId: sr.id, nodeId: sr.leaves[1], qty: 2 }] })
+  await confirmOpenOrder(db, ctx, trendz, o2.orderId, { version: await versionOf(o2.orderId), buyer: trendzBuyer })
+  await saveInvoice(db, ctx, o2.orderId, admin.id)
   await changeOrderStatus(db, storeId, o2.orderId, 'confirmed', { type: 'admin', id: admin.id })
+
+  // 3. Kavya again: confirmed by the buyer, waiting for the seller's bill ("To bill")
+  const o3 = await startOpenOrder(db, ctx, kavya, { idempotencyKey: 'seed-order-0003-abcdef',
+    items: [{ productId: sr.id, nodeId: sr.leaves[0], qty: 1 }, { productId: k.id, nodeId: k.leaves[6], qty: 5 }] })
+  await confirmOpenOrder(db, ctx, kavya, o3.orderId, { version: await versionOf(o3.orderId), buyer: kavyaBuyer })
+
+  // 4. Riya: an open quotation the seller has priced, waiting for the buyer to confirm
+  const o4 = await startOpenOrder(db, ctx, riya, { idempotencyKey: 'seed-order-0004-abcdef',
+    items: [{ productId: pz.id, nodeId: pz.leaves[0], qty: 12 }, { productId: k.id, nodeId: k.leaves[10], qty: 6 }] })
+  await sellerPrices(o4.orderId, riya.id, 10, 0, 'Prices valid for 7 days.')
+
   await recordPayment(db, storeId, { customerId: kavya.id, amountPaise: rupees(3000), mode: 'upi', reference: 'UTR 4021 7781', receivedOn: new Date().toISOString().slice(0, 10) }, admin.id)
-  await db.query(`update notification_outbox set status = 'sent' where status = 'queued'`)
-  console.info('[seed] done. Master: master@demo.local / Master@12345 · Admin: admin@demo.local / Admin@12345 · Store: http://demo.localhost:3030')
+  await db.query(`update notification_outbox set status = 'sent' where status = 'queued' and store_id = $1`, [storeId])
+  console.info(`[seed] done. Master: ${existingMaster ? 'your own master admin' : 'master@demo.local / Master@12345'} · Admin: admin@demo.local / Admin@12345 · Store: http://demo.localhost:3030`)
+}
+
+/** A demo login by email: the one already there (an earlier, stopped run), or a new one. */
+async function findOrCreateUser(db: Db, u: { role: 'master_admin' | 'admin'; name: string; email: string; mobile: string; password: string; createdBy?: string }) {
+  const [have] = await db.query<{ id: string }>('select id from platform_users where lower(email) = $1', [u.email])
+  if (have) return have
+  const [row] = await db.query<{ id: string }>(
+    `insert into platform_users (role, name, email, mobile, password_hash, status, email_verified_at, mobile_verified_at, created_by)
+     values ($1, $2, $3, $4, $5, 'active', now(), now(), $6) returning id`,
+    [u.role, u.name, u.email, u.mobile, await hashPassword(u.password), u.createdBy ?? null])
+  return row
 }
 
 /** A clean product-style placeholder photo (no external images needed). */

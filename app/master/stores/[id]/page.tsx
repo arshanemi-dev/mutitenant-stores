@@ -1,11 +1,14 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowLeft, ExternalLink, Globe } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Globe, Palette } from 'lucide-react'
 import { getDb } from '@/lib/server/db'
 import { env, storeUrl } from '@/lib/server/env'
 import { r2Configured } from '@/lib/server/storage'
 import { getStoreDetail } from '@/lib/server/repos/platform'
 import { listPlans, planUsage } from '@/lib/server/repos/subscriptions'
+import { getStoreSettings } from '@/lib/server/repos/stores'
+import { LAYOUTS } from '@/lib/shared/theme'
+import { Button } from '@/components/ui/Button'
 import { formatINR } from '@/lib/shared/money'
 import { formatDate } from '@/lib/shared/text'
 import { daysLeft } from '@/lib/shared/periods'
@@ -22,6 +25,7 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
   if (!d) notFound()
   const [plans, usage, [admin]] = await Promise.all([listPlans(db), planUsage(db, id), db.query<any>('select u.id, u.name, p.company_name from platform_users u join admin_profiles p on p.user_id = u.id where u.id = $1', [d.store.admin_id])])
   const s = d.store
+  const look = await getStoreSettings(db, s)
   const sub = usage.sub
   const host = d.domains.find((x: any) => x.is_primary)?.host
   const paidFor = (subId: string) => d.payments.filter((p: any) => p.subscription_id === subId && p.status === 'recorded').reduce((t: number, p: any) => t + Number(p.amount_paise), 0)
@@ -35,7 +39,7 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
           <Link href={`/master/admins/${admin.id}`} className="hover:underline">{admin.name} · {admin.company_name}</Link>
           {host && <a href={storeUrl(host)} target="_blank" className="inline-flex items-center gap-1 text-indigo-600 hover:underline">{host} <ExternalLink className="size-3.5" /></a>}
         </span>}
-        actions={<SubscriptionActions storeId={id} plans={planOptions} hasRunning={!!sub && ['active', 'grace'].includes(sub.status)} scheduled={!!usage.scheduled} />}
+        actions={<><Button variant="outline" href={`/master/stores/${id}/settings`} icon={<Palette className="size-4" />}>Store settings · {LAYOUTS.find((l) => l.key === look.theme.layout)?.name.split(' · ')[0]}</Button><SubscriptionActions storeId={id} plans={planOptions} hasRunning={!!sub && ['active', 'grace'].includes(sub.status)} scheduled={!!usage.scheduled} /></>}
       />
       {s.status === 'grace' && <Notice tone="amber" className="mb-6" title="Plan ended — grace period">New products are blocked. The store pauses on {sub?.grace_ends_at ? formatDate(sub.grace_ends_at) : 'soon'} unless renewed.</Notice>}
       {s.status === 'paused' && <Notice tone="red" className="mb-6" title="Store is paused">{s.pause_reason === 'plan_expired' ? 'The plan ended. Renew to open the store again — all data is safe.' : 'Paused by the platform.'}</Notice>}

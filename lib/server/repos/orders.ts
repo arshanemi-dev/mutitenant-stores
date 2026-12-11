@@ -1,36 +1,38 @@
 import 'server-only'
-import type { z } from 'zod'
 import { ApiError } from '../api'
-import { storeHost, storeUrl } from '../env'
-import { isUniqueViolation, type Db, type Queryable } from '../db'
-import { randomToken } from '../security/crypto'
+import { appUrl, storeHost, storeUrl } from '../env'
+import type { Db, Queryable } from '../db'
 import { audit } from '../security/limits'
-import { deliver, queueMessage } from '../notify'
-import { planUsage } from './subscriptions'
-import { saveAddress } from './customers'
+import { deliver, queueMessage, type Template } from '../notify'
 import type { Company, StoreRow, StoreSettings } from './stores'
-import { billShareToken } from '../bills/share'
+import { billShareToken, quoteShareToken } from '../bills/share'
 import { computeBill, type BillTotals } from '@/lib/shared/gst'
-import { financialYear, formatBillNo } from '@/lib/shared/billNumber'
 import { effectivePrice, indexNodes, isActivePath, leafNodes, nodePath, type TreeNode } from '@/lib/shared/priceTree'
-import { ORDER_FLOW, type OrderStatus, type checkoutSchema } from '@/lib/shared/schemas'
+import { ORDER_FLOW, type OrderStatus } from '@/lib/shared/schemas'
 import { formatINR } from '@/lib/shared/money'
 
-// Orders (plans/09-storefront.md "Checkout", plans/10-bills-and-whatsapp.md).
+// Orders (plans/16-quotes-themes-inventory.md). An order starts "pending" (open order / quotation,
+// see ./quotes.ts), becomes "placed" when the buyer confirms, and is billed when the seller saves
+// the invoice. This file: cart pricing, links, messages, status changes and lists.
 
 export type CartItem = { productId: string; nodeId: string | null; qty: number }
 export type PricedLine = CartItem & {
   title: string; slug: string; sku: string; variantLabel: string | null; unitPricePaise: number; gstRate: number
-  hsn: string | null; unit: string; image: string | null; stock: number | null; minOrderQty: number; problem: string | null
+  hsn: string | null; unit: string; image: string | null; stock: number | null; minOrderQty: number
+  problem: string | null  // blocks the line (gone, option not sold, below minimum order)
+  warning: string | null  // shown, does not block (e.g. short stock on a quotation)
 }
 
-/** Prices a cart from the database (never from the browser). Only products the storefront shows can be bought. */
-export async function priceCart(q: Queryable, storeId: string, items: CartItem[], o: { limit: number; allowBackorder: boolean }): Promise<PricedLine[]> {
+/**
+ * Prices cart lines from the database (never from the browser). Only products the storefront shows
+ * can be ordered. Short stock blocks the line (`stock: 'block'`) or only warns (`'warn'`, quotations).
+ */
+export async function priceCart(q: Queryable, storeId: string, items: CartItem[], o: { limit: number; allowBackorder: boolean; stock?: 'block' | 'warn'; moq?: boolean }): Promise<PricedLine[]> {
   const ids = [...new Set(items.map((i) => i.productId))]
   if (!ids.length) return []
   const products = await q.query<any>(
     `with visible as (select id from products where store_id = $1 and status = 'active' order by position desc, created_at desc limit $3)
-     select p.id, p.title, p.slug, p.sku, p.base_price_paise, p.gst_rate, p.hsn, p.unit, p.min_order_qty from products p join visible v on v.id = p.id
+     select p.id, p.title, p.slug, p.sku, p.base_price_paise, p.gst_rate, p.hsn, p.unit, p.min_order_qty, p.stock from products p join visible v on v.id = p.id
      where p.id = any($2::uuid[])`, [storeId, `{${ids.join(',')}}`, o.limit])
   const byProduct = new Map(products.map((p) => [p.id, p]))
   const nodes = await q.query<TreeNode & { product_id: string }>(
@@ -42,13 +44,15 @@ export async function priceCart(q: Queryable, storeId: string, items: CartItem[]
   const imageBy = new Map(images.map((i) => [i.gallery_id, i.url]))
   const totals = new Map<string, number>()
   for (const i of items) totals.set(i.productId, (totals.get(i.productId) ?? 0) + i.qty)
+  const shortStock = (stock: number | null, qty: number) => (stock === null || stock >= qty ? null : stock > 0 ? `Only ${stock} left` : 'Out of stock')
 
   return items.map((item) => {
     const p = byProduct.get(item.productId)
-    const blank: Omit<PricedLine, 'problem'> = { ...item, title: 'Unavailable product', slug: '', sku: '', variantLabel: null, unitPricePaise: 0, gstRate: 0, hsn: null, unit: 'pcs', image: null, stock: null, minOrderQty: 1 }
-    if (!p) return { ...blank, problem: 'This product is no longer available' }
+    const blank: Omit<PricedLine, 'problem' | 'warning'> = { ...item, title: 'Unavailable product', slug: '', sku: '', variantLabel: null, unitPricePaise: 0, gstRate: 0, hsn: null, unit: 'pcs', image: null, stock: null, minOrderQty: 1 }
+    if (!p) return { ...blank, problem: 'This product is no longer available', warning: null }
     const own = nodes.filter((n) => n.product_id === p.id)
-    const base = { ...blank, title: p.title, slug: p.slug, sku: p.sku, gstRate: Number(p.gst_rate), hsn: p.hsn, unit: p.unit, minOrderQty: p.min_order_qty, unitPricePaise: Number(p.base_price_paise), image: imageBy.get(p.id) ?? null }
+    const base = { ...blank, title: p.title, slug: p.slug, sku: p.sku, gstRate: Number(p.gst_rate), hsn: p.hsn, unit: p.unit, minOrderQty: p.min_order_qty,
+      unitPricePaise: Number(p.base_price_paise), image: imageBy.get(p.id) ?? null, stock: p.stock == null ? null : Number(p.stock) }
     let problem: string | null = null
     if (own.length === 0) {
       if (item.nodeId) problem = 'Please pick this item again'
@@ -56,7 +60,7 @@ export async function priceCart(q: Queryable, storeId: string, items: CartItem[]
       const { byId } = indexNodes(own)
       const leaf = item.nodeId ? byId.get(item.nodeId) : undefined
       const isLeaf = leaf && leafNodes(own).some((l) => l.id === leaf.id)
-      if (!leaf || !isLeaf) return { ...base, problem: 'Please choose the options again' }
+      if (!leaf || !isLeaf) return { ...base, problem: 'Please choose the options again', warning: null }
       const path = nodePath(leaf.id, byId)
       base.variantLabel = path.map((n) => n.value).join(' / ')
       base.sku = leaf.sku ?? p.sku
@@ -64,117 +68,22 @@ export async function priceCart(q: Queryable, storeId: string, items: CartItem[]
       base.stock = leaf.stock ?? 0
       base.image = imageBy.get(path[0].id) ?? base.image
       if (!isActivePath(leaf.id, byId)) problem = 'This option is not available now'
-      else if (!o.allowBackorder && (leaf.stock ?? 0) < item.qty) problem = (leaf.stock ?? 0) > 0 ? `Only ${leaf.stock} left` : 'Out of stock'
     }
-    if (!problem && (totals.get(p.id) ?? 0) < p.min_order_qty) problem = `Minimum order is ${p.min_order_qty} ${p.unit}`
-    return { ...base, problem }
+    let warning: string | null = null
+    const short = problem || o.allowBackorder ? null : shortStock(base.stock, item.qty)
+    if (short) { if ((o.stock ?? 'block') === 'block') problem = short; else warning = short }
+    if (!problem && o.moq !== false && (totals.get(p.id) ?? 0) < p.min_order_qty) problem = `Minimum order is ${p.min_order_qty} ${p.unit}`
+    return { ...base, problem, warning }
   })
 }
 
-type CheckoutInput = z.infer<typeof checkoutSchema>
-
-export function billFor(lines: Array<Pick<PricedLine, 'unitPricePaise' | 'qty' | 'gstRate'>>, settings: StoreSettings, company: Company, placeOfSupply: string): BillTotals {
-  return computeBill(lines.map((l) => ({ unitPricePaise: l.unitPricePaise, qty: l.qty, gstRate: l.gstRate })), {
+export function billFor(lines: Array<{ unitPricePaise: number; qty: number; gstRate: number; discountPaise?: number }>, settings: StoreSettings, company: Company, placeOfSupply: string): BillTotals {
+  return computeBill(lines.map((l) => ({ unitPricePaise: l.unitPricePaise, qty: l.qty, gstRate: l.gstRate, discountPaise: l.discountPaise ?? 0 })), {
     mode: settings.bill.priceMode, sellerStateCode: company.stateCode, placeOfSupply, charged: !!company.gstin, roundOff: settings.bill.roundOff,
   })
 }
 
-export async function placeOrder(db: Db, ctx: { store: StoreRow; settings: StoreSettings; company: Company; customerId: string; mobile: string | null }, input: CheckoutInput) {
-  const { store, settings, company } = ctx
-  try {
-    return await db.tx(async (q) => {
-      const [again] = await q.query<{ id: string; order_no: string; total_paise: number; customer_id: string }>(
-        'select id, order_no, total_paise, customer_id from orders where store_id = $1 and idempotency_key = $2', [store.id, input.idempotencyKey])
-      if (again) return repeatOf(again, ctx.customerId)
-
-      // Lock the sellable items in a fixed order so two buyers can't both take the last piece.
-      const nodeIds = [...new Set(input.items.map((i) => i.nodeId).filter(Boolean))].sort() as string[]
-      if (nodeIds.length) await q.query('select id from product_nodes where store_id = $1 and id = any($2::uuid[]) order by id for update', [store.id, `{${nodeIds.join(',')}}`])
-
-      const usage = await planUsage(q, store.id)
-      const lines = await priceCart(q, store.id, input.items, { limit: usage.limit, allowBackorder: settings.checkout.allowBackorder })
-      const problems = lines.filter((l) => l.problem)
-      if (problems.length) {
-        throw new ApiError(409, `${problems[0].title}: ${problems[0].problem}`, 'CART_PROBLEM',
-          Object.fromEntries(problems.map((l) => [`${l.productId}:${l.nodeId ?? ''}`, l.problem!])))
-      }
-      const shipping = input.buyer.shipping ?? input.buyer.billing
-      const pos = shipping.stateCode
-      const bill = billFor(lines, settings, company, pos)
-      if (input.expectedTotalPaise !== undefined && input.expectedTotalPaise !== bill.totalPaise) {
-        throw new ApiError(409, `Prices changed. The new total is ${formatINR(bill.totalPaise)}. Please check and place the order again.`, 'PRICE_CHANGED')
-      }
-
-      const now = new Date()
-      const fy = financialYear(now)
-      const [{ last_seq }] = await q.query<{ last_seq: number }>(
-        `insert into invoice_counters (store_id, fy, last_seq) values ($1, $2, 1)
-         on conflict (store_id, fy) do update set last_seq = invoice_counters.last_seq + 1 returning last_seq`, [store.id, fy])
-      const billNo = formatBillNo(settings.bill.prefix, fy, last_seq)
-      const title = company.gstin ? settings.bill.title : settings.bill.title === 'Tax Invoice' ? 'Bill' : settings.bill.title
-
-      const seller = {
-        storeName: store.name, logoUrl: settings.profile.logoUrl ?? null, ...company, gstCharged: !!company.gstin,
-        bill: { title, priceMode: settings.bill.priceMode, accountName: settings.bill.accountName, accountNo: settings.bill.accountNo, ifsc: settings.bill.ifsc,
-          bankName: settings.bill.bankName, upiId: settings.bill.upiId, terms: settings.bill.terms, paymentNote: settings.bill.paymentNote },
-      }
-      const buyer = { ...input.buyer, shipping, sameAsBilling: !input.buyer.shipping, mobile: ctx.mobile }
-
-      const [order] = await q.query<{ id: string }>(
-        `insert into orders (store_id, order_no, customer_id, idempotency_key, seller_snapshot, buyer_snapshot, place_of_supply, price_mode,
-           subtotal_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise, notes, placed_at)
-         values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id`,
-        [store.id, billNo, ctx.customerId, input.idempotencyKey, JSON.stringify(seller), JSON.stringify(buyer), pos, settings.bill.priceMode,
-          bill.subtotalPaise, bill.cgstPaise, bill.sgstPaise, bill.igstPaise, bill.roundOffPaise, bill.totalPaise, input.notes ?? null, now.toISOString()])
-
-      for (const [i, l] of lines.entries()) {
-        const r = bill.lines[i]
-        await q.query(
-          `insert into order_items (store_id, order_id, product_id, node_id, sku, title, variant_label, hsn, unit, gst_rate, qty,
-             unit_price_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, position)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-          [store.id, order.id, l.productId, l.nodeId, l.sku, l.title, l.variantLabel, l.hsn, l.unit, r.gstRate, l.qty,
-            l.unitPricePaise, r.taxablePaise, r.cgstPaise, r.sgstPaise, r.igstPaise, r.totalPaise, i])
-        if (l.nodeId) {
-          await q.query('update product_nodes set stock = coalesce(stock, 0) - $3 where store_id = $1 and id = $2', [store.id, l.nodeId, l.qty])
-          await q.query(`insert into inventory_movements (store_id, node_id, delta, reason, ref_type, ref_id) values ($1, $2, $3, 'order', 'order', $4)`,
-            [store.id, l.nodeId, -l.qty, order.id])
-        }
-      }
-      const [invoice] = await q.query<{ id: string; share_salt: string }>(
-        `insert into invoices (store_id, order_id, invoice_no, fy, title, share_salt) values ($1, $2, $3, $4, $5, $6) returning id, share_salt`,
-        [store.id, order.id, billNo, fy, title, randomToken(12)])
-      await q.query(`insert into order_events (store_id, order_id, to_status, actor_type, actor_id) values ($1, $2, 'placed', 'customer', $3)`, [store.id, order.id, ctx.customerId])
-      await q.query(
-        `insert into ledger_entries (store_id, customer_id, kind, amount_paise, order_id, entry_date, note) values ($1, $2, 'invoice', $3, $4, $5, $6)`,
-        [store.id, ctx.customerId, bill.totalPaise, order.id, now.toISOString().slice(0, 10), `Bill ${billNo}`])
-
-      // Remember the buyer's details for next time.
-      await q.query(
-        `update customers set name = $3, company_name = $4, gstin = coalesce($5, gstin), email = coalesce(email, $6) where store_id = $1 and id = $2`,
-        [store.id, ctx.customerId, input.buyer.contactName, input.buyer.companyName, input.buyer.gstin ?? null, input.buyer.email ?? null])
-      await saveAddress(q, store.id, ctx.customerId, 'billing', input.buyer.billing)
-      if (input.buyer.shipping) await saveAddress(q, store.id, ctx.customerId, 'shipping', input.buyer.shipping)
-      await q.query('delete from carts where store_id = $1 and customer_id = $2', [store.id, ctx.customerId])
-
-      return { orderId: order.id, orderNo: billNo, totalPaise: bill.totalPaise, repeated: false, invoiceId: invoice.id }
-    })
-  } catch (e) {
-    // A double click that raced past the first check lands here.
-    if (isUniqueViolation(e)) {
-      const [again] = await db.query<any>('select id, order_no, total_paise, customer_id from orders where store_id = $1 and idempotency_key = $2', [store.id, input.idempotencyKey])
-      if (again) return repeatOf(again, ctx.customerId)
-    }
-    throw e
-  }
-}
-
-/** A repeated key returns the earlier order, but only to the customer who placed it. */
-function repeatOf(o: { id: string; order_no: string; total_paise: number; customer_id: string }, customerId: string) {
-  if (o.customer_id !== customerId) throw new ApiError(409, 'Please refresh the page and place the order again.', 'IDEMPOTENCY_CONFLICT')
-  return { orderId: o.id, orderNo: o.order_no, totalPaise: Number(o.total_paise), repeated: true as const }
-}
-
+// ── Links ─────────────────────────────────────────────────────────────────────
 export async function storePrimaryHost(q: Queryable, store: Pick<StoreRow, 'id' | 'slug'>) {
   const [d] = await q.query<{ host: string }>(`select host from store_domains where store_id = $1 and kind = 'custom' and status = 'active' and is_primary limit 1`, [store.id])
   return d?.host ?? storeHost(store.slug)
@@ -187,86 +96,178 @@ export async function billShareUrl(q: Queryable, store: Pick<StoreRow, 'id' | 's
   return storeUrl(await storePrimaryHost(q, store), `/bill/${billShareToken(inv.id, inv.share_salt)}`)
 }
 
-/** WhatsApp the bill to verified seller managers (+ the admin and the buyer, by setting). Runs after the response. */
-export async function notifyNewOrder(db: Db, store: StoreRow, settings: StoreSettings, orderId: string) {
-  const [o] = await db.query<any>('select order_no, total_paise, buyer_snapshot from orders where store_id = $1 and id = $2', [store.id, orderId])
-  if (!o) return
-  const link = await billShareUrl(db, store, orderId)
-  const payload = { store: store.name, orderNo: o.order_no, total: formatINR(Number(o.total_paise)), buyer: o.buyer_snapshot.companyName, link }
-  const to: Array<{ mobile: string; template: 'new_order_bill' | 'order_bill_customer'; key: string }> = []
-  const managers = await db.query<{ id: string; mobile: string }>('select id, mobile from seller_managers where store_id = $1 and is_active and verified_at is not null', [store.id])
-  for (const m of managers) to.push({ mobile: m.mobile, template: 'new_order_bill', key: `m:${m.id}` })
-  if (settings.bill.sendToAdmin) {
-    const [a] = await db.query<{ mobile: string | null }>('select mobile from platform_users where id = $1 and mobile_verified_at is not null', [store.admin_id])
-    if (a?.mobile && !managers.some((m) => m.mobile === a.mobile)) to.push({ mobile: a.mobile, template: 'new_order_bill', key: 'admin' })
-  }
-  if (settings.bill.sendToCustomer && o.buyer_snapshot.mobile) to.push({ mobile: o.buyer_snapshot.mobile, template: 'order_bill_customer', key: 'buyer' })
-  for (const t of to) {
-    const id = await queueMessage(db, { storeId: store.id, channel: 'whatsapp', to: t.mobile, template: t.template, payload, idempotencyKey: `bill:${orderId}:${t.key}` })
-    if (id) await deliver(db, id).catch(() => false)
-  }
-  if (managers.length) await db.query('update seller_managers set last_sent_at = now() where store_id = $1 and is_active and verified_at is not null', [store.id])
+/** The quotation link anyone can open (read-only): /q/{orderId}.{signature} */
+export async function quoteShareUrl(q: Queryable, store: Pick<StoreRow, 'id' | 'slug'>, orderId: string) {
+  const [o] = await q.query<{ share_salt: string }>('select share_salt from orders where store_id = $1 and id = $2', [store.id, orderId])
+  if (!o) return null
+  return storeUrl(await storePrimaryHost(q, store), `/q/${quoteShareToken(orderId, o.share_salt)}`)
 }
 
-// ── Status changes ────────────────────────────────────────────────────────────
+export const adminOrderUrl = (store: Pick<StoreRow, 'slug'>, orderId: string) => appUrl(`/admin/${store.slug}/orders/${orderId}`)
+
+// ── WhatsApp messages (outbox; the dev inbox in development) ──────────────────
+async function sellerTeam(db: Db, store: StoreRow, withAdmin: boolean) {
+  const out: Array<{ mobile: string; key: string }> = []
+  const managers = await db.query<{ id: string; mobile: string }>('select id, mobile from seller_managers where store_id = $1 and is_active and verified_at is not null', [store.id])
+  for (const m of managers) out.push({ mobile: m.mobile, key: `m:${m.id}` })
+  if (withAdmin) {
+    const [a] = await db.query<{ mobile: string | null }>('select mobile from platform_users where id = $1 and mobile_verified_at is not null', [store.admin_id])
+    if (a?.mobile && !managers.some((m) => m.mobile === a.mobile)) out.push({ mobile: a.mobile, key: 'admin' })
+  }
+  return out
+}
+
+async function send(db: Db, storeId: string, to: string, template: Template, payload: Record<string, unknown>, key: string) {
+  const id = await queueMessage(db, { storeId, channel: 'whatsapp', to, template, payload, idempotencyKey: key })
+  if (id) await deliver(db, id).catch(() => false)
+}
+
+async function orderPayload(db: Db, store: StoreRow, orderId: string) {
+  const [o] = await db.query<any>(
+    `select o.order_no, o.total_paise, o.version, o.buyer_snapshot, c.mobile, c.name, c.company_name,
+       (select count(*)::int from order_items i where i.order_id = o.id) as items
+     from orders o join customers c on c.id = o.customer_id where o.store_id = $1 and o.id = $2`, [store.id, orderId])
+  if (!o) return null
+  return { o, payload: { store: store.name, orderNo: o.order_no, items: o.items, total: formatINR(Number(o.total_paise)), buyer: o.buyer_snapshot?.companyName || o.company_name || o.name || o.mobile } }
+}
+
+/** Tells the seller team (verified managers + the admin) about an open order: new, changed by the buyer, or confirmed. */
+export async function notifyTeam(db: Db, store: StoreRow, orderId: string, template: 'quote_new' | 'quote_updated' | 'order_confirmed') {
+  const p = await orderPayload(db, store, orderId)
+  if (!p) return
+  const payload = { ...p.payload, link: adminOrderUrl(store, orderId) }
+  for (const t of await sellerTeam(db, store, true)) await send(db, store.id, t.mobile, template, payload, `${template}:${orderId}:v${p.o.version}:${t.key}`)
+}
+
+/** Tells the buyer the seller changed their quotation. */
+export async function notifyBuyerQuote(db: Db, store: StoreRow, orderId: string) {
+  const p = await orderPayload(db, store, orderId)
+  if (!p?.o.mobile) return
+  await send(db, store.id, p.o.mobile, 'quote_to_buyer', { ...p.payload, link: await quoteShareUrl(db, store, orderId) }, `quote_to_buyer:${orderId}:v${p.o.version}`)
+}
+
+/** Sends a new bill to the seller team and (by setting) the buyer. */
+export async function notifyBill(db: Db, store: StoreRow, settings: StoreSettings, orderId: string) {
+  const p = await orderPayload(db, store, orderId)
+  const link = await billShareUrl(db, store, orderId)
+  if (!p || !link) return
+  const payload = { ...p.payload, link }
+  for (const t of await sellerTeam(db, store, settings.bill.sendToAdmin)) await send(db, store.id, t.mobile, 'new_order_bill', payload, `bill:${orderId}:${t.key}`)
+  if (settings.bill.sendToCustomer && p.o.mobile) await send(db, store.id, p.o.mobile, 'order_bill_customer', payload, `bill:${orderId}:buyer`)
+  await db.query('update seller_managers set last_sent_at = now() where store_id = $1 and is_active and verified_at is not null', [store.id])
+}
+
+// ── Stock back in (cancel, return, reopen) ────────────────────────────────────
+export async function restockOrder(q: Queryable, storeId: string, orderId: string, reason: 'cancel' | 'return' | 'reopen', actorId: string | null) {
+  const items = await q.query<{ product_id: string; node_id: string | null; qty: number }>('select product_id, node_id, qty from order_items where store_id = $1 and order_id = $2', [storeId, orderId])
+  for (const it of items) {
+    const [row] = it.node_id
+      ? await q.query<{ stock: number | null }>('update product_nodes set stock = stock + $3 where store_id = $1 and id = $2 and stock is not null returning stock', [storeId, it.node_id, it.qty])
+      : await q.query<{ stock: number | null }>('update products set stock = stock + $3 where store_id = $1 and id = $2 and stock is not null returning stock', [storeId, it.product_id, it.qty])
+    if (!row) continue
+    await q.query(
+      `insert into inventory_movements (store_id, product_id, node_id, delta, reason, ref_type, ref_id, actor_id, stock_after) values ($1, $2, $3, $4, $5, 'order', $6, $7, $8)`,
+      [storeId, it.product_id, it.node_id, it.qty, reason, orderId, actorId, row.stock])
+  }
+}
+
+// ── Status changes (seller) ───────────────────────────────────────────────────
 export async function changeOrderStatus(db: Db, storeId: string, orderId: string, to: OrderStatus, actor: { type: 'admin'; id: string }, note?: string) {
   await db.tx(async (q) => {
-    const [o] = await q.query<{ status: OrderStatus; total_paise: number; customer_id: string; order_no: string }>(
-      'select status, total_paise, customer_id, order_no from orders where store_id = $1 and id = $2 for update', [storeId, orderId])
+    const [o] = await q.query<{ status: OrderStatus; total_paise: number; customer_id: string; order_no: string; invoiced: boolean }>(
+      `select status, total_paise, customer_id, order_no, exists (select 1 from invoices i where i.order_id = orders.id) as invoiced
+       from orders where store_id = $1 and id = $2 for update`, [storeId, orderId])
     if (!o) throw new ApiError(404, 'Order not found')
     if (!ORDER_FLOW[o.status].includes(to)) throw new ApiError(409, `An order that is "${o.status}" can't become "${to}"`)
-    await q.query('update orders set status = $3 where store_id = $1 and id = $2', [storeId, orderId, to])
+    await q.query('update orders set status = $3, version = version + 1 where store_id = $1 and id = $2', [storeId, orderId, to])
     await q.query('insert into order_events (store_id, order_id, from_status, to_status, note, actor_type, actor_id) values ($1, $2, $3, $4, $5, $6, $7)',
       [storeId, orderId, o.status, to, note ?? null, actor.type, actor.id])
-    if (to === 'cancelled' || to === 'returned') {
-      const items = await q.query<{ node_id: string | null; qty: number }>('select node_id, qty from order_items where store_id = $1 and order_id = $2', [storeId, orderId])
-      for (const it of items) if (it.node_id) {
-        await q.query('update product_nodes set stock = coalesce(stock, 0) + $3 where store_id = $1 and id = $2', [storeId, it.node_id, it.qty])
-        await q.query(`insert into inventory_movements (store_id, node_id, delta, reason, ref_type, ref_id, actor_id) values ($1, $2, $3, $4, 'order', $5, $6)`,
-          [storeId, it.node_id, it.qty, to === 'cancelled' ? 'cancel' : 'return', orderId, actor.id])
+    if ((to === 'cancelled' || to === 'returned') && o.status !== 'pending') {
+      // A pending order never took stock; a placed one did.
+      await restockOrder(q, storeId, orderId, to === 'cancelled' ? 'cancel' : 'return', actor.id)
+      if (o.invoiced) {
+        // The bill is cancelled by a credit note; money already received becomes the customer's advance.
+        await q.query(
+          `insert into ledger_entries (store_id, customer_id, kind, amount_paise, order_id, entry_date, note, created_by) values ($1, $2, 'credit_note', $3, $4, current_date, $5, $6)`,
+          [storeId, o.customer_id, -Number(o.total_paise), orderId, `${to === 'cancelled' ? 'Cancelled' : 'Returned'}: ${o.order_no}`, actor.id])
+        await q.query('delete from payment_allocations where store_id = $1 and order_id = $2', [storeId, orderId])
+        await q.query(`update orders set payment_status = 'unpaid' where store_id = $1 and id = $2`, [storeId, orderId])
       }
-      // The bill is cancelled by a credit note; money already received becomes the customer's advance.
-      await q.query(
-        `insert into ledger_entries (store_id, customer_id, kind, amount_paise, order_id, entry_date, note, created_by) values ($1, $2, 'credit_note', $3, $4, current_date, $5, $6)`,
-        [storeId, o.customer_id, -Number(o.total_paise), orderId, `${to === 'cancelled' ? 'Cancelled' : 'Returned'}: ${o.order_no}`, actor.id])
-      await q.query('delete from payment_allocations where store_id = $1 and order_id = $2', [storeId, orderId])
-      await q.query(`update orders set payment_status = 'unpaid' where store_id = $1 and id = $2`, [storeId, orderId])
     }
     await audit(q, { actorType: 'admin', actorId: actor.id, storeId, action: 'order.status', targetType: 'order', targetId: orderId, before: { status: o.status }, after: { status: to, note } })
   })
 }
 
+/** A placed order with no bill yet goes back to "open", so seller and buyer can change it. Stock comes back. */
+export async function reopenOrder(db: Db, storeId: string, orderId: string, actorId: string) {
+  try {
+    await db.tx(async (q) => {
+      const [o] = await q.query<{ status: string; invoiced: boolean }>(
+        `select status, exists (select 1 from invoices i where i.order_id = orders.id) as invoiced from orders where store_id = $1 and id = $2 for update`, [storeId, orderId])
+      if (!o) throw new ApiError(404, 'Order not found')
+      if (o.status !== 'placed') throw new ApiError(409, 'Only a placed order that is not yet confirmed can be reopened')
+      if (o.invoiced) throw new ApiError(409, 'This order already has a bill, so it can’t be reopened. Cancel it instead.')
+      await restockOrder(q, storeId, orderId, 'reopen', actorId)
+      await q.query(`update orders set status = 'pending', confirmed_at = null, version = version + 1 where store_id = $1 and id = $2`, [storeId, orderId])
+      await q.query(`insert into order_events (store_id, order_id, from_status, to_status, note, actor_type, actor_id) values ($1, $2, 'placed', 'pending', 'Reopened for changes by the seller', 'admin', $3)`, [storeId, orderId, actorId])
+      await audit(q, { actorType: 'admin', actorId, storeId, action: 'order.reopen', targetType: 'order', targetId: orderId })
+    })
+  } catch (e) {
+    if ((e as { code?: string })?.code === '23505') throw new ApiError(409, 'This buyer already has another open order. Finish or cancel that one first.')
+    throw e
+  }
+}
+
 // ── Reads ────────────────────────────────────────────────────────────────────
+const BILLED = 'exists (select 1 from invoices iv where iv.store_id = o.store_id and iv.order_id = o.id)'
+
 export async function listOrders(q: Queryable, storeId: string, o: { status?: string; search?: string; customerId?: string; payment?: string; page?: number; pageSize?: number }) {
   const page = Math.max(1, o.page ?? 1)
   const size = Math.min(100, o.pageSize ?? 25)
   const params: unknown[] = [storeId]
   let where = 'o.store_id = $1'
   if (o.status === 'open') where += ` and o.status in ('placed', 'confirmed', 'packed', 'dispatched')`
+  else if (o.status === 'to_bill') where += ` and o.status not in ('pending', 'cancelled', 'returned') and not ${BILLED}`
   else if (o.status) { params.push(o.status); where += ` and o.status = $${params.length}` }
-  if (o.payment) { params.push(o.payment); where += ` and o.payment_status = $${params.length} and o.status not in ('cancelled', 'returned')` }
+  if (o.payment) { params.push(o.payment); where += ` and o.payment_status = $${params.length} and o.status not in ('pending', 'cancelled', 'returned') and ${BILLED}` }
   if (o.customerId) { params.push(o.customerId); where += ` and o.customer_id = $${params.length}` }
   if (o.search) {
     params.push(`%${o.search.toLowerCase()}%`)
-    where += ` and (lower(o.order_no) like $${params.length} or lower(o.buyer_snapshot->>'companyName') like $${params.length} or coalesce(c.mobile, '') like $${params.length})`
+    const p = `$${params.length}`
+    where += ` and (lower(o.order_no) like ${p} or lower(coalesce(o.buyer_snapshot->>'companyName', '')) like ${p} or coalesce(c.mobile, '') like ${p} or lower(coalesce(c.company_name, '')) like ${p}
+      or exists (select 1 from invoices iv where iv.order_id = o.id and lower(iv.invoice_no) like ${p}))`
   }
   const from = 'from orders o join customers c on c.store_id = o.store_id and c.id = o.customer_id'
   const [{ total }] = await q.query<{ total: number }>(`select count(*)::int as total ${from} where ${where}`, params)
   params.push(size, (page - 1) * size)
   const rows = await q.query<any>(
-    `select o.id, o.order_no, o.status, o.payment_status, o.total_paise, o.placed_at, o.buyer_snapshot->>'companyName' as company,
+    `select o.id, o.order_no, o.status, o.payment_status, o.total_paise, o.placed_at, o.updated_at,
+       coalesce(nullif(o.buyer_snapshot->>'companyName', ''), c.company_name, c.name, c.mobile) as company,
        c.name as customer_name, c.mobile, o.customer_id,
+       (select invoice_no from invoices iv where iv.order_id = o.id) as invoice_no,
        (select count(*)::int from order_items i where i.order_id = o.id) as items,
        coalesce((select sum(amount_paise) from payment_allocations a where a.order_id = o.id), 0)::bigint as paid_paise
-     ${from} where ${where} order by o.placed_at desc limit $${params.length - 1} offset $${params.length}`, params)
+     ${from} where ${where} order by (o.status = 'pending') desc, o.placed_at desc limit $${params.length - 1} offset $${params.length}`, params)
   return { rows, total, page, pageSize: size }
+}
+
+export async function orderCounts(q: Queryable, storeId: string) {
+  const [c] = await q.query<{ pending: number; to_bill: number; to_ship: number }>(
+    `select count(*) filter (where o.status = 'pending')::int as pending,
+       count(*) filter (where o.status not in ('pending', 'cancelled', 'returned') and not ${BILLED})::int as to_bill,
+       count(*) filter (where o.status in ('placed', 'confirmed', 'packed'))::int as to_ship
+     from orders o where o.store_id = $1`, [storeId])
+  return c
 }
 
 export async function getOrder(q: Queryable, storeId: string, orderId: string) {
   const [order] = await q.query<any>('select * from orders where store_id = $1 and id = $2', [storeId, orderId])
   if (!order) return null
   const [items, events, [invoice], allocations] = await Promise.all([
-    q.query<any>('select * from order_items where store_id = $1 and order_id = $2 order by position', [storeId, orderId]),
+    q.query<any>(
+      `select i.*, p.slug, n.stock as node_stock, p.stock as product_stock from order_items i
+       left join products p on p.id = i.product_id left join product_nodes n on n.id = i.node_id
+       where i.store_id = $1 and i.order_id = $2 order by i.position, i.title`, [storeId, orderId]),
     q.query<any>('select * from order_events where store_id = $1 and order_id = $2 order by created_at', [storeId, orderId]),
     q.query<any>('select * from invoices where store_id = $1 and order_id = $2', [storeId, orderId]),
     q.query<any>(
@@ -280,29 +281,30 @@ export async function getOrder(q: Queryable, storeId: string, orderId: string) {
 export async function listCustomerOrders(q: Queryable, storeId: string, customerId: string) {
   return q.query<any>(
     `select o.id, o.order_no, o.status, o.payment_status, o.total_paise, o.placed_at,
+       (select invoice_no from invoices iv where iv.order_id = o.id) as invoice_no,
        (select count(*)::int from order_items i where i.order_id = o.id) as items,
-       (select string_agg(title, ', ' order by position) from (select title, position from order_items i where i.order_id = o.id limit 3) t) as titles
-     from orders o where o.store_id = $1 and o.customer_id = $2 order by o.placed_at desc limit 200`, [storeId, customerId])
+       (select string_agg(title, ', ' order by position) from (select title, position from order_items i where i.order_id = o.id order by position limit 3) t) as titles,
+       (select image_url from order_items i where i.order_id = o.id and image_url is not null order by position limit 1) as image
+     from orders o where o.store_id = $1 and o.customer_id = $2 order by (o.status = 'pending') desc, o.placed_at desc limit 200`, [storeId, customerId])
 }
 
-/** Numbers for the admin dashboard. Days are counted in IST. */
+/** Numbers for the admin dashboard. Days are counted in IST. Sales = orders the buyer confirmed. */
 export async function dashboardStats(q: Queryable, storeId: string) {
   const ist = `(placed_at at time zone 'Asia/Kolkata')::date`
   const today = `(now() at time zone 'Asia/Kolkata')::date`
-  const live = `status not in ('cancelled', 'returned')`
-  const [[k], days, top, lowStock, recent, [dues]] = await Promise.all([
+  const live = `status not in ('pending', 'cancelled', 'returned')`
+  const [[k], days, top, lowStock, recent, [dues], counts] = await Promise.all([
     q.query<any>(
       `select
          coalesce(sum(total_paise) filter (where ${ist} = ${today} and ${live}), 0)::bigint as today_paise,
-         count(*) filter (where ${ist} = ${today})::int as today_orders,
+         count(*) filter (where ${ist} = ${today} and ${live})::int as today_orders,
          coalesce(sum(total_paise) filter (where date_trunc('month', placed_at at time zone 'Asia/Kolkata') = date_trunc('month', now() at time zone 'Asia/Kolkata') and ${live}), 0)::bigint as month_paise,
-         count(*) filter (where date_trunc('month', placed_at at time zone 'Asia/Kolkata') = date_trunc('month', now() at time zone 'Asia/Kolkata'))::int as month_orders,
-         coalesce(sum(total_paise) filter (where ${live}), 0)::bigint as all_paise,
-         count(*) filter (where status in ('placed', 'confirmed', 'packed'))::int as to_ship
+         count(*) filter (where date_trunc('month', placed_at at time zone 'Asia/Kolkata') = date_trunc('month', now() at time zone 'Asia/Kolkata') and ${live})::int as month_orders,
+         coalesce(sum(total_paise) filter (where ${live}), 0)::bigint as all_paise
        from orders where store_id = $1`, [storeId]),
     q.query<{ day: string; paise: number; orders: number }>(
-      `select ${ist}::text as day, coalesce(sum(total_paise) filter (where ${live}), 0)::bigint as paise, count(*)::int as orders
-       from orders where store_id = $1 and placed_at > now() - interval '31 days' group by 1 order by 1`, [storeId]),
+      `select ${ist}::text as day, coalesce(sum(total_paise), 0)::bigint as paise, count(*)::int as orders
+       from orders where store_id = $1 and ${live} and placed_at > now() - interval '31 days' group by 1 order by 1`, [storeId]),
     q.query<any>(
       `select i.product_id, max(i.title) as title, sum(i.qty)::int as qty, sum(i.total_paise)::bigint as paise
        from order_items i join orders o on o.id = i.order_id
@@ -314,12 +316,13 @@ export async function dashboardStats(q: Queryable, storeId: string) {
        where n.store_id = $1 and p.status = 'active' and n.sku is not null and n.is_active and coalesce(n.stock, 0) <= p.low_stock_at
        order by n.stock asc limit 8`, [storeId]),
     q.query<any>(
-      `select id, order_no, status, payment_status, total_paise, placed_at, buyer_snapshot->>'companyName' as company
-       from orders where store_id = $1 order by placed_at desc limit 6`, [storeId]),
+      `select id, order_no, status, payment_status, total_paise, placed_at, coalesce(nullif(buyer_snapshot->>'companyName', ''), buyer_snapshot->>'mobile') as company
+       from orders where store_id = $1 order by updated_at desc limit 6`, [storeId]),
     q.query<any>(
       `select coalesce(sum(amount_paise), 0)::bigint as receivable_paise,
          coalesce(-sum(amount_paise) filter (where kind = 'payment' and date_trunc('month', entry_date) = date_trunc('month', (now() at time zone 'Asia/Kolkata')::date)), 0)::bigint as collected_month_paise
        from ledger_entries where store_id = $1`, [storeId]),
+    orderCounts(q, storeId),
   ])
   const series: Array<{ day: string; paise: number; orders: number }> = []
   const byDay = new Map(days.map((d) => [d.day, d]))
@@ -329,6 +332,6 @@ export async function dashboardStats(q: Queryable, storeId: string) {
     const hit = byDay.get(d)
     series.push({ day: d, paise: Number(hit?.paise ?? 0), orders: Number(hit?.orders ?? 0) })
   }
-  const [[customers]] = await Promise.all([q.query<{ n: number }>('select count(*)::int as n from customers where store_id = $1', [storeId])])
-  return { kpi: { ...k, ...dues, customers: customers.n }, series, top, lowStock, recent }
+  const [{ n: customers }] = await q.query<{ n: number }>('select count(*)::int as n from customers where store_id = $1', [storeId])
+  return { kpi: { ...k, ...dues, ...counts, customers }, series, top, lowStock, recent }
 }

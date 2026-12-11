@@ -20,7 +20,7 @@ export type SettingsPatch = z.infer<typeof settingsPatchSchema>
 
 const COLUMN = { profile: 'profile', theme: 'theme', bill: 'bill_settings', checkout: 'checkout_settings' } as const
 
-export async function saveSettings(db: Db, store: StoreRow, patch: SettingsPatch, actorId: string) {
+export async function saveSettings(db: Db, store: StoreRow, patch: SettingsPatch, actorId: string, actorType: 'admin' | 'master' = 'admin') {
   await db.tx(async (q) => {
     const col = COLUMN[patch.section]
     let data: Record<string, unknown> = patch.data
@@ -34,7 +34,7 @@ export async function saveSettings(db: Db, store: StoreRow, patch: SettingsPatch
     await q.query(
       `insert into store_settings (store_id, ${col}) values ($1, $2::jsonb)
        on conflict (store_id) do update set ${col} = excluded.${col}`, [store.id, JSON.stringify(data)])
-    await audit(q, { actorType: 'admin', actorId, storeId: store.id, action: `settings.${patch.section}`, after: data })
+    await audit(q, { actorType, actorId, storeId: store.id, action: `settings.${patch.section}`, after: data })
   })
 }
 

@@ -120,8 +120,10 @@ export async function listCustomers(q: Queryable, storeId: string, o: { search?:
   const base = `
     select c.*,
       coalesce((select sum(amount_paise) from ledger_entries l where l.store_id = c.store_id and l.customer_id = c.id), 0)::bigint as balance_paise,
-      coalesce((select sum(total_paise) from orders o where o.store_id = c.store_id and o.customer_id = c.id and o.status not in ('cancelled', 'returned')), 0)::bigint as billed_paise,
-      (select count(*)::int from orders o where o.store_id = c.store_id and o.customer_id = c.id) as orders,
+      coalesce((select sum(total_paise) from orders o where o.store_id = c.store_id and o.customer_id = c.id and o.status not in ('pending', 'cancelled', 'returned')
+        and exists (select 1 from invoices iv where iv.order_id = o.id)), 0)::bigint as billed_paise,
+      (select count(*)::int from orders o where o.store_id = c.store_id and o.customer_id = c.id and o.status <> 'pending') as orders,
+      exists (select 1 from orders o where o.store_id = c.store_id and o.customer_id = c.id and o.status = 'pending') as has_open_order,
       (select max(placed_at) from orders o where o.store_id = c.store_id and o.customer_id = c.id) as last_order_at
     from customers c where ${where}`
   const filtered = o.dues ? `select * from (${base}) x where balance_paise > 0` : base

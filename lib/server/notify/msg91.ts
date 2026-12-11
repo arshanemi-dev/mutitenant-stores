@@ -8,6 +8,10 @@ const toMsg91 = (mobile: string) => mobile.replace(/^\+/, '')
 type Result = { ok: true; providerId?: string } | { ok: false; error: string }
 
 export async function sendWhatsappOtp(to: string, code: string): Promise<Result> {
+  // body_1 fills the template's {{1}}. Authentication templates also have a copy-code / URL button
+  // whose value must be the same code (MSG91_WA_OTP_BUTTON=false for a template without one).
+  const components: Record<string, unknown> = { body_1: { type: 'text', value: code } }
+  if (env.MSG91_WA_OTP_BUTTON === 'true') components.button_1 = { subtype: 'url', type: 'text', value: code }
   return postJson('https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/', {
     integrated_number: env.MSG91_WHATSAPP_NUMBER,
     content_type: 'template',
@@ -17,7 +21,8 @@ export async function sendWhatsappOtp(to: string, code: string): Promise<Result>
       template: {
         name: env.MSG91_WA_OTP_TEMPLATE,
         language: { code: env.MSG91_WA_LANGUAGE, policy: 'deterministic' },
-        to_and_components: [{ to: [toMsg91(to)], components: { body_1: { type: 'text', value: code }, button_1: { subtype: 'url', type: 'text', value: code } } }],
+        ...(env.MSG91_WA_NAMESPACE ? { namespace: env.MSG91_WA_NAMESPACE } : {}),
+        to_and_components: [{ to: [toMsg91(to)], components }],
       },
     },
   })

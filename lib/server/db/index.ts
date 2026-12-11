@@ -1,5 +1,5 @@
 import 'server-only'
-import { env } from '../env'
+import { env, isDev } from '../env'
 import { openPglite, openPostgres, type Db } from './driver'
 import { migrate } from './migrate'
 
@@ -26,7 +26,8 @@ async function init(): Promise<Db> {
     ? await openPglite(url ? url.slice('pglite:'.length) : '.data/pglite')
     : await openPostgres(url)
   await migrate(db)
-  if (env.SEED_DEMO === 'true') {
+  // Adds the demo store when it is missing (lib/server/db/seed.ts). Never on a production server.
+  if (env.SEED_DEMO === 'true' && isDev) {
     const { seedDemoIfEmpty } = await import('./seed')
     await seedDemoIfEmpty(db)
   }

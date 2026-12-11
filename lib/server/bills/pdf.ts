@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { jsPDF } from 'jspdf'
 import { autoTable } from 'jspdf-autotable'
-import QRCode from 'qrcode'
 import type { Queryable } from '../db'
 import { getOrder } from '../repos/orders'
 import { readMedia } from '../storage'
@@ -13,7 +12,8 @@ import { stateName } from '@/lib/shared/gstin'
 import { formatDate } from '@/lib/shared/text'
 
 // Bills are rebuilt from the order snapshot every time (never stored), so they never change
-// when prices or company details change later (plans/10-bills-and-whatsapp.md).
+// when prices or company details change later (plans/10-bills-and-whatsapp.md). By the owner's
+// rule (plans/16) a bill shows the details only: no bank account and no payment QR code.
 
 let fonts: { regular: string; bold: string } | null = null
 function loadFonts() {
@@ -79,7 +79,8 @@ export async function buildBillPdf(bill: BillData): Promise<Buffer> {
   text(invoice.title.toUpperCase(), W - M, y, { size: 15, bold: true, align: 'right' })
   const meta: Array<[string, string]> = [
     ['Bill no.', invoice.invoice_no],
-    ['Date', formatDate(order.placed_at)],
+    ['Date', formatDate(invoice.created_at ?? order.placed_at)],
+    ['Order', order.order_no],
     ['Place of supply', `${stateName(order.place_of_supply) ?? ''} (${order.place_of_supply})`],
   ]
   meta.forEach(([k, v], i) => {
@@ -105,24 +106,29 @@ export async function buildBillPdf(bill: BillData): Promise<Buffer> {
 
   // ── Items ──
   const igst = Number(order.igst_paise) > 0
+  const anyDiscount = items.some((it: any) => Number(it.discount_paise) > 0)
   autoTable(doc, {
     startY: y,
     margin: { left: M, right: M },
-    head: [['#', 'Item', 'HSN', 'Qty', 'Rate', 'Taxable', 'GST', 'Amount']],
+    head: [['#', 'Item', 'HSN', 'Qty', 'Rate', ...(anyDiscount ? ['Disc.'] : []), 'Taxable', 'GST', 'Amount']],
     body: items.map((it: any, i: number) => [
       String(i + 1),
       `${it.title}${it.variant_label ? `\n${it.variant_label}` : ''}\nSKU: ${it.sku}`,
       it.hsn ?? '—',
       `${it.qty} ${it.unit}`,
       rs(Number(it.unit_price_paise)),
+      ...(anyDiscount ? [Number(it.discount_paise) > 0 ? `${rs(Number(it.discount_paise))}${Number(it.discount_pct) > 0 ? `\n(${Number(it.discount_pct)}%)` : ''}` : '—'] : []),
       rs(Number(it.taxable_paise)),
-      `${Number(it.gst_rate)}%`,
+      seller.gstCharged ? `${Number(it.gst_rate)}%` : '—',
       rs(Number(it.total_paise)),
     ]),
     theme: 'plain',
     styles: { font: 'Noto', fontSize: 8, cellPadding: { top: 2, bottom: 2, left: 1.6, right: 1.6 }, textColor: [17, 24, 39], lineColor: [226, 232, 240] },
     headStyles: { fontStyle: 'bold', fillColor: [241, 245, 249], textColor: [71, 85, 105], fontSize: 7.5 },
-    columnStyles: {
+    columnStyles: anyDiscount ? {
+      0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 14 }, 3: { cellWidth: 15, halign: 'right' },
+      4: { cellWidth: 20, halign: 'right' }, 5: { cellWidth: 19, halign: 'right' }, 6: { cellWidth: 22, halign: 'right' }, 7: { cellWidth: 11, halign: 'right' }, 8: { cellWidth: 23, halign: 'right', fontStyle: 'bold' },
+    } : {
       0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 16 }, 3: { cellWidth: 16, halign: 'right' },
       4: { cellWidth: 22, halign: 'right' }, 5: { cellWidth: 24, halign: 'right' }, 6: { cellWidth: 12, halign: 'right' }, 7: { cellWidth: 25, halign: 'right', fontStyle: 'bold' },
     },
@@ -133,7 +139,9 @@ export async function buildBillPdf(bill: BillData): Promise<Buffer> {
 
   // ── Totals (right) ──
   const tx = W - M - 70
-  const rows: Array<[string, string, boolean?]> = [['Taxable value', rs(Number(order.subtotal_paise))]]
+  const rows: Array<[string, string, boolean?]> = []
+  if (Number(order.discount_paise) > 0) rows.push(['Items total', rs(Number(order.items_total_paise))], ['Discount', `−${rs(Number(order.discount_paise))}`])
+  rows.push(['Taxable value', rs(Number(order.subtotal_paise))])
   if (seller.gstCharged) {
     if (igst) rows.push(['IGST', rs(Number(order.igst_paise))])
     else rows.push(['CGST', rs(Number(order.cgst_paise))], ['SGST', rs(Number(order.sgst_paise))])
@@ -154,7 +162,7 @@ export async function buildBillPdf(bill: BillData): Promise<Buffer> {
     ty += 10
   }
 
-  // ── Left side: amount in words, bank, UPI QR, terms ──
+  // ── Left side: amount in words, terms, note (no bank account or payment QR on bills) ──
   const lw = tx - M - 8
   let ly = y
   text('AMOUNT IN WORDS', M, ly, { size: 7.5, bold: true, color: muted })
@@ -162,21 +170,6 @@ export async function buildBillPdf(bill: BillData): Promise<Buffer> {
   text(words, M, ly + 4.4, { size: 8.5 })
   ly += 4.4 + words.length * 3.9 + 3
   const b = seller.bill ?? {}
-  const bank = [b.accountName && `A/c name: ${b.accountName}`, b.accountNo && `A/c no: ${b.accountNo}`, b.ifsc && `IFSC: ${b.ifsc}`, b.bankName && `Bank: ${b.bankName}`].filter(Boolean) as string[]
-  if (bank.length || b.upiId) {
-    text('PAYMENT DETAILS', M, ly, { size: 7.5, bold: true, color: muted })
-    const lines = [...bank, b.upiId && `UPI: ${b.upiId}`].filter(Boolean) as string[]
-    text(lines, M, ly + 4.4, { size: 8.5, maxWidth: lw - 30 })
-    if (b.upiId) {
-      const due = Math.max(0, Number(order.total_paise) - bill.paidPaise)
-      const upi = `upi://pay?pa=${encodeURIComponent(b.upiId)}&pn=${encodeURIComponent(seller.companyName)}&am=${(due / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(invoice.invoice_no)}`
-      const qr = await QRCode.toDataURL(upi, { margin: 1, width: 300, errorCorrectionLevel: 'M' })
-      doc.addImage(qr, 'PNG', M + lw - 26, ly - 2, 24, 24)
-      text('Scan to pay', M + lw - 14, ly + 24.5, { size: 6.5, color: muted, align: 'center' })
-    }
-    ly += Math.max(4.4 + lines.length * 3.9, 28) + 3
-  }
-  if (b.paymentNote) { text(doc.splitTextToSize(b.paymentNote, lw), M, ly, { size: 8, color: muted }); ly += 8 }
   if (b.terms) {
     text('TERMS', M, ly, { size: 7.5, bold: true, color: muted })
     const t = doc.splitTextToSize(b.terms, lw)

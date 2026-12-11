@@ -2,6 +2,8 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { getStorefront } from '@/lib/server/repos/stores'
 import { currentCustomer } from '@/lib/server/storefront'
+import { getDb } from '@/lib/server/db'
+import { openOrderSummary } from '@/lib/server/repos/quotes'
 import { themeCssVars } from '@/lib/shared/theme'
 import { ToastProvider } from '@/components/ui/Toast'
 import { CartProvider } from '@/components/store/Cart'
@@ -26,6 +28,7 @@ export default async function StoreLayout({ children, params }: P & { children: 
   const sf = await getStorefront(decodeURIComponent((await params).site))
   if (!sf || sf.store.status === 'suspended') notFound()
   const customer = await currentCustomer(sf.store.id)
+  const open = customer ? await openOrderSummary(await getDb(), sf.store.id, customer.id) : null
   const t = sf.settings.theme
   // Every value here was checked by the theme schema (hex colours, a known font, a number), so it is safe in CSS.
   const vars = Object.entries(themeCssVars(t)).map(([k, v]) => `${k}:${v}`).join(';')
@@ -34,7 +37,7 @@ export default async function StoreLayout({ children, params }: P & { children: 
   return (
     <ToastProvider>
       <style dangerouslySetInnerHTML={{ __html: css }} />
-      <CartProvider storeId={sf.store.id}>
+      <CartProvider storeId={sf.store.id} initialOpen={open}>
         <div className="flex min-h-dvh flex-col bg-st-bg font-st text-st-text antialiased">
           <StoreHeader name={name} logo={sf.settings.profile.logoUrl} loggedIn={!!customer} />
           <main className="flex-1">{children}</main>

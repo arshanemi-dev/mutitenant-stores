@@ -15,7 +15,8 @@ async function openBills(q: Queryable, storeId: string, customerId: string) {
   const rows = await q.query<{ id: string; order_no: string; placed_at: Date; total_paise: number; paid: number }>(
     `select o.id, o.order_no, o.placed_at, o.total_paise,
        coalesce((select sum(amount_paise) from payment_allocations a where a.order_id = o.id), 0)::bigint as paid
-     from orders o where o.store_id = $1 and o.customer_id = $2 and o.status not in ('cancelled', 'returned')
+     from orders o where o.store_id = $1 and o.customer_id = $2 and o.status not in ('pending', 'cancelled', 'returned')
+       and exists (select 1 from invoices iv where iv.order_id = o.id)
      order by o.placed_at`, [storeId, customerId])
   return rows.map((r) => ({ orderId: r.id, orderNo: r.order_no, placedAt: new Date(r.placed_at), totalPaise: Number(r.total_paise), openPaise: Number(r.total_paise) - Number(r.paid) }))
     .filter((r) => r.openPaise > 0)
@@ -109,7 +110,7 @@ export async function customerLedger(q: Queryable, storeId: string, customerId: 
 export async function receivables(q: Queryable, storeId: string, now = new Date()) {
   const bills = await q.query<{ customer_id: string; placed_at: Date; open: number }>(
     `select o.customer_id, o.placed_at, (o.total_paise - coalesce((select sum(amount_paise) from payment_allocations a where a.order_id = o.id), 0))::bigint as open
-     from orders o where o.store_id = $1 and o.status not in ('cancelled', 'returned')`, [storeId])
+     from orders o where o.store_id = $1 and o.status not in ('pending', 'cancelled', 'returned') and exists (select 1 from invoices iv where iv.order_id = o.id)`, [storeId])
   const buckets: Record<AgeBucket, number> = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 }
   for (const b of bills) if (Number(b.open) > 0) buckets[ageBucket(new Date(b.placed_at), now)] += Number(b.open)
   const [t] = await q.query<any>(

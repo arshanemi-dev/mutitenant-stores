@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, ImageOff, Minus, Plus, ShoppingBag, Zap } from 'lucide-react'
+import { Check, ImageOff, ShoppingBag, Zap } from 'lucide-react'
 import { cn } from '@/lib/shared/cn'
 import { formatINR } from '@/lib/shared/money'
 import { effectivePrice, indexNodes, isActivePath, leafNodes, nodePath, priceRange, type TreeNode } from '@/lib/shared/priceTree'
 import { useCart } from '@/components/store/Cart'
 import { useToast } from '@/components/ui/Toast'
+import { Stepper } from '@/components/store/Stepper'
 
 type Product = { id: string; slug: string; title: string; sku: string; descriptionHtml: string; basePricePaise: number; mrpPaise: number | null; gstRate: number; hsn: string | null; unit: string; minOrderQty: number }
 type Img = { id: string; galleryId: string; position: number; variants: Record<string, string>; alt: string | null }
@@ -168,18 +169,6 @@ export function ProductView({ product: p, levels, nodes: all, images, priceNote 
         <button onClick={() => add(false)} disabled={blocked} className="grid size-12 place-items-center rounded-st border-2 border-st-primary text-st-primary disabled:opacity-40" aria-label="Add to cart"><ShoppingBag className="size-5" /></button>
         <button onClick={() => add(true)} disabled={blocked} className="h-12 rounded-st bg-st-primary px-5 font-semibold text-st-on-primary disabled:opacity-40">Buy now</button>
       </div>
-    </div>
-  )
-}
-
-export function Stepper({ value, min, max, onChange, size = 'md' }: { value: number; min: number; max: number; onChange: (v: number) => void; size?: 'sm' | 'md' }) {
-  const h = size === 'sm' ? 'h-9' : 'h-11'
-  return (
-    <div className={cn('inline-flex items-center rounded-st border border-st-border bg-st-card', h)}>
-      <button type="button" onClick={() => onChange(Math.max(min, value - 1))} disabled={value <= min} className={cn('grid place-items-center text-st-muted hover:text-st-text disabled:opacity-30', size === 'sm' ? 'w-8' : 'w-11')} aria-label="Less"><Minus className="size-4" /></button>
-      <input value={value} inputMode="numeric" aria-label="Quantity" onChange={(e) => { const n = Math.trunc(Number(e.target.value.replace(/\D/g, '')) || min); onChange(Math.max(min, Math.min(Math.max(min, max), n))) }}
-        className={cn('w-12 bg-transparent text-center font-semibold tabular-nums outline-none', size === 'sm' && 'w-10 text-sm')} />
-      <button type="button" onClick={() => onChange(Math.min(Math.max(min, max), value + 1))} disabled={value >= max} className={cn('grid place-items-center text-st-muted hover:text-st-text disabled:opacity-30', size === 'sm' ? 'w-8' : 'w-11')} aria-label="More"><Plus className="size-4" /></button>
     </div>
   )
 }

@@ -15,3 +15,8 @@ export function parseShareToken(token: string): { invoiceId: string; sig: string
 }
 
 export const checkShareSig = (invoiceId: string, salt: string, given: string) => safeEqualHex(sig(invoiceId, salt), given)
+
+// Quotation links: /q/{orderId}.{sig}. Anyone with the link sees the open order read-only.
+const quoteSig = (orderId: string, salt: string) => hmac(env.SESSION_SECRET, `quote-share:${orderId}:${salt}`).slice(0, 32)
+export const quoteShareToken = (orderId: string, salt: string) => `${orderId}.${quoteSig(orderId, salt)}`
+export const checkQuoteSig = (orderId: string, salt: string, given: string) => safeEqualHex(quoteSig(orderId, salt), given)

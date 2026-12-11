@@ -3,6 +3,7 @@ import { env, isDev } from '../env'
 import type { Db, Queryable } from '../db'
 import { decrypt, encrypt } from '../security/crypto'
 import { maskEmail, maskMobile } from '@/lib/shared/text'
+import { isDemoMobile } from '@/lib/shared/demo'
 import { sendSmsOtp, sendWhatsappDocument, sendWhatsappOtp } from './msg91'
 
 // Messages go through `notification_outbox` with retries (plans/10 "Message outbox").
@@ -11,6 +12,7 @@ import { sendSmsOtp, sendWhatsappDocument, sendWhatsappOtp } from './msg91'
 
 export type Channel = 'whatsapp' | 'sms' | 'email'
 export type Template = 'otp' | 'invite' | 'new_order_bill' | 'order_bill_customer' | 'plan_reminder' | 'manager_verify'
+  | 'quote_new' | 'quote_updated' | 'order_confirmed' | 'quote_to_buyer'
 
 const RETRY_MINUTES = [1, 5, 15, 60]
 const mask = (channel: Channel, to: string) => (channel === 'email' ? maskEmail(to) : maskMobile(to))
@@ -29,16 +31,20 @@ export async function queueMessage(
 
 type Result = { ok: true; providerId?: string } | { ok: false; error: string }
 
+function devInbox(channel: Channel, to: string, template: Template, payload: Record<string, any>): Result {
+  console.info(`[dev-inbox] ${channel} → ${mask(channel, to)} · ${template} ${JSON.stringify(payload)}`)
+  return { ok: true, providerId: 'dev-inbox' }
+}
+
 async function send(channel: Channel, to: string, template: Template, payload: Record<string, any>): Promise<Result> {
+  // Demo accounts have made-up numbers: never send them real messages (lib/shared/demo.ts).
+  if (isDev && channel !== 'email' && isDemoMobile(to)) return devInbox(channel, to, template, payload)
   if (template === 'otp' && channel === 'whatsapp' && env.MSG91_WA_OTP_TEMPLATE) return sendWhatsappOtp(to, String(payload.code))
   if (template === 'otp' && channel === 'sms' && env.MSG91_SMS_TEMPLATE_ID) return sendSmsOtp(to, String(payload.code))
   if ((template === 'new_order_bill' || template === 'order_bill_customer') && channel === 'whatsapp' && process.env.MSG91_WA_BILL_TEMPLATE) {
     return sendWhatsappDocument(to, template, payload)
   }
-  if (isDev) {
-    console.info(`[dev-inbox] ${channel} → ${mask(channel, to)} · ${template} ${JSON.stringify(payload)}`)
-    return { ok: true, providerId: 'dev-inbox' }
-  }
+  if (isDev) return devInbox(channel, to, template, payload)
   return { ok: false, error: `${channel} sending for "${template}" is not set up` }
 }
 

@@ -7,10 +7,12 @@ export type LineInput = {
   unitPricePaise: number
   qty: number
   gstRate: number // percent, e.g. 5, 12, 18
+  /** All discounts on this line in paise (its own % plus its share of the order discount). */
+  discountPaise?: number
 }
 
 export type LineResult = LineInput & {
-  grossPaise: number // unit × qty as entered
+  grossPaise: number // unit × qty − discount, as entered (GST-inclusive in inclusive mode)
   taxablePaise: number
   taxPaise: number
   cgstPaise: number
@@ -32,7 +34,7 @@ export type BillTotals = {
 }
 
 export function computeLine(line: LineInput, opts: { mode: PriceMode; intraState: boolean; charged: boolean }): LineResult {
-  const grossPaise = line.unitPricePaise * line.qty
+  const grossPaise = Math.max(0, line.unitPricePaise * line.qty - (line.discountPaise ?? 0))
   const rate = opts.charged ? line.gstRate : 0
   let taxablePaise: number
   let taxPaise: number

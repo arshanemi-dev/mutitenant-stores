@@ -1,10 +1,11 @@
-import { BarChart3, ExternalLink, LayoutDashboard, Package, Receipt, Settings, ShoppingBag, Sparkles, Users, Wallet } from 'lucide-react'
+import { BarChart3, Boxes, ExternalLink, LayoutDashboard, Package, Receipt, Settings, ShoppingBag, Sparkles, Users, Wallet } from 'lucide-react'
 import { pageStoreAdmin } from '@/lib/server/auth/guards'
 import { getDb } from '@/lib/server/db'
 import { isDev, storeUrl } from '@/lib/server/env'
 import { getStoreSettings, listStoresForAdmin } from '@/lib/server/repos/stores'
 import { planUsage } from '@/lib/server/repos/subscriptions'
-import { storePrimaryHost } from '@/lib/server/repos/orders'
+import { orderCounts, storePrimaryHost } from '@/lib/server/repos/orders'
+import { inventorySummary } from '@/lib/server/repos/inventory'
 import { formatDate } from '@/lib/shared/text'
 import { Shell } from '@/components/panel/Shell'
 import { StoreSwitcher } from '@/components/panel/StoreSwitcher'
@@ -14,10 +15,10 @@ export default async function StoreAdminLayout({ children, params }: { children:
   const { store: slug } = await params
   const { user, store } = await pageStoreAdmin(slug)
   const db = await getDb()
-  const [stores, usage, settings, host, [{ open }]] = await Promise.all([
-    listStoresForAdmin(user.id), planUsage(db, store.id), getStoreSettings(db, store), storePrimaryHost(db, store),
-    db.query<{ open: number }>(`select count(*)::int as open from orders where store_id = $1 and status in ('placed', 'confirmed', 'packed')`, [store.id]),
+  const [stores, usage, settings, host, counts, stock] = await Promise.all([
+    listStoresForAdmin(user.id), planUsage(db, store.id), getStoreSettings(db, store), storePrimaryHost(db, store), orderCounts(db, store.id), inventorySummary(db, store.id),
   ])
+  const open = counts.pending + counts.to_bill
   const base = `/admin/${store.slug}`
   const nav = [
     { items: [{ href: base, label: 'Dashboard', icon: <LayoutDashboard />, exact: true }] },
@@ -26,7 +27,10 @@ export default async function StoreAdminLayout({ children, params }: { children:
       { href: `${base}/customers`, label: 'Customers', icon: <Users /> },
       { href: `${base}/accounts`, label: 'Accounts & dues', icon: <Wallet /> },
     ] },
-    { label: 'Catalog', items: [{ href: `${base}/products`, label: 'Products', icon: <Package />, badge: `${usage.used}/${usage.limit}` }] },
+    { label: 'Catalog', items: [
+      { href: `${base}/products`, label: 'Products', icon: <Package />, badge: `${usage.used}/${usage.limit}` },
+      { href: `${base}/inventory`, label: 'Inventory', icon: <Boxes />, badge: stock.outOfStock + stock.low || undefined },
+    ] },
     { label: 'Store', items: [
       { href: `${base}/settings`, label: 'Settings', icon: <Settings /> },
       { href: `${base}/plan`, label: 'My plan', icon: <Sparkles /> },

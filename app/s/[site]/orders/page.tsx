@@ -35,13 +35,14 @@ export default async function MyOrders({ params }: { params: Promise<{ site: str
           {orders.map((o: any) => (
             <li key={o.id} className="flex items-center gap-4 rounded-st-lg border border-st-border bg-st-card p-4 transition hover:border-st-primary/50">
               <Link href={`/orders/${o.id}`} className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{o.order_no}</span><StoreStatus status={o.status} />{!['cancelled', 'returned'].includes(o.status) && o.payment_status !== 'paid' && <StoreStatus status={o.payment_status} />}</div>
+                <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{o.order_no}</span><StoreStatus status={o.status} />{o.invoice_no && !['cancelled', 'returned'].includes(o.status) && o.payment_status !== 'paid' && <StoreStatus status={o.payment_status} />}</div>
+                {o.status === 'pending' && <p className="mt-1 text-xs font-medium text-amber-700">Open — add more, share, or confirm it</p>}
                 <p className="mt-1 truncate text-sm text-st-muted">{o.titles}{o.items > 3 ? ` +${o.items - 3} more` : ''}</p>
                 <p className="mt-1 text-xs text-st-muted">{formatDate(o.placed_at, true)}</p>
               </Link>
               <div className="flex flex-col items-end gap-2">
                 <span className="font-bold tabular-nums">{formatINR(Number(o.total_paise))}</span>
-                <a href={`/api/store/orders/${o.id}/bill?download=1`} className="inline-flex items-center gap-1 text-xs font-medium text-st-primary hover:underline"><Download className="size-3.5" /> Bill</a>
+                {o.invoice_no && <a href={`/api/store/orders/${o.id}/bill?download=1`} className="inline-flex items-center gap-1 text-xs font-medium text-st-primary hover:underline"><Download className="size-3.5" /> Bill</a>}
               </div>
               <ChevronRight className="hidden size-5 text-st-muted sm:block" />
             </li>

@@ -23,7 +23,7 @@ export function Badge({ tone = 'gray', dot, className, children }: { tone?: Tone
 const STATUS: Record<string, [Tone, string]> = {
   active: ['green', 'Active'], draft: ['gray', 'Draft'], archived: ['gray', 'Archived'], invited: ['amber', 'Invite sent'], paused: ['red', 'Paused'],
   grace: ['amber', 'Grace period'], suspended: ['red', 'Suspended'], closed: ['gray', 'Closed'], scheduled: ['blue', 'Scheduled'], expired: ['gray', 'Expired'],
-  cancelled: ['gray', 'Cancelled'], placed: ['blue', 'New'], confirmed: ['indigo', 'Confirmed'], packed: ['violet', 'Packed'], dispatched: ['amber', 'Dispatched'],
+  cancelled: ['gray', 'Cancelled'], pending: ['amber', 'Open order'], placed: ['blue', 'Placed'], confirmed: ['indigo', 'Confirmed'], packed: ['violet', 'Packed'], dispatched: ['amber', 'Dispatched'],
   delivered: ['green', 'Delivered'], returned: ['red', 'Returned'], unpaid: ['red', 'Unpaid'], partly_paid: ['amber', 'Part paid'], paid: ['green', 'Paid'],
   blocked: ['red', 'Blocked'], recorded: ['green', 'Recorded'], void: ['gray', 'Void'], open: ['amber', 'Open'], done: ['green', 'Done'], rejected: ['gray', 'Rejected'],
 }

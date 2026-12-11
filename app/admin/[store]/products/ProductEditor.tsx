@@ -20,7 +20,7 @@ import type { GalleryImage } from './ColorGallery'
 export type EditorInitial = {
   id: string | null; updatedAt: string | null; status: 'draft' | 'active' | 'archived'
   sku: string; title: string; descriptionHtml: string; gstRate: number; hsn: string; unit: string; minOrderQty: number
-  basePricePaise: number | null; mrpPaise: number | null; lowStockAt: number; levels: Level[]; nodes: TreeNode[]; images: GalleryImage[]
+  basePricePaise: number | null; mrpPaise: number | null; lowStockAt: number; stock: number | null; levels: Level[]; nodes: TreeNode[]; images: GalleryImage[]
 }
 
 export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: string; initial: EditorInitial; storeUrl?: string | null }) {
@@ -29,6 +29,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
   const [info, setInfo] = useState({
     sku: initial.sku, title: initial.title, description: htmlToText(initial.descriptionHtml), gstRate: String(initial.gstRate), hsn: initial.hsn, unit: initial.unit,
     minOrderQty: String(initial.minOrderQty), price: paiseToInput(initial.basePricePaise), mrp: paiseToInput(initial.mrpPaise), lowStockAt: String(initial.lowStockAt),
+    stock: initial.stock == null ? '' : String(initial.stock),
     live: initial.status === 'active',
   })
   const [levels, setLevels] = useState<Level[]>(initial.levels)
@@ -66,6 +67,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
       updatedAt: updatedAt ?? undefined, sku: info.sku, title: info.title, descriptionHtml: textToHtml(info.description), gstRate: Number(info.gstRate), hsn: info.hsn,
       unit: info.unit || 'pcs', minOrderQty: Number(info.minOrderQty) || 1, basePricePaise, mrpPaise: info.mrp ? toPaise(info.mrp) : null,
       lowStockAt: Number(info.lowStockAt) || 0, status: info.live ? 'active' : 'draft', levels, nodes: filled,
+      stock: levels.length || info.stock.trim() === '' ? null : Math.max(0, Math.trunc(Number(info.stock) || 0)),
     }
     setBusy(true); setError(''); setErrors({})
     try {
@@ -147,7 +149,8 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
               <Input label="HSN code" inputMode="numeric" value={info.hsn} onChange={(e) => set('hsn', e.target.value.replace(/\D/g, '').slice(0, 8))} error={errors.hsn} placeholder="6204" />
               <Input label="Unit" value={info.unit} onChange={(e) => set('unit', e.target.value.slice(0, 12))} placeholder="pcs" />
               <Input label="Min. order" type="number" min={1} value={info.minOrderQty} onChange={(e) => set('minOrderQty', e.target.value)} error={errors.minOrderQty} hint="Per product" />
-              <Input label="Low-stock alert at" type="number" min={0} value={info.lowStockAt} onChange={(e) => set('lowStockAt', e.target.value)} fieldClassName="col-span-2" />
+              {levels.length === 0 && <Input label="Stock" type="number" min={0} value={info.stock} onChange={(e) => set('stock', e.target.value)} hint="Empty = not tracked" />}
+              <Input label="Low-stock alert at" type="number" min={0} value={info.lowStockAt} onChange={(e) => set('lowStockAt', e.target.value)} fieldClassName={levels.length === 0 ? '' : 'col-span-2'} />
             </CardBody>
           </Card>
           <Card className="p-5 text-sm">

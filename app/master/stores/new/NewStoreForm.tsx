@@ -1,7 +1,8 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { Check, Cloud, Database, Globe } from 'lucide-react'
+import { Check, Cloud, Database, Globe, LayoutGrid, Rows3 } from 'lucide-react'
+import { LAYOUTS } from '@/lib/shared/theme'
 import { useForm } from '@/lib/client/useForm'
 import { useToast } from '@/components/ui/Toast'
 import { Button } from '@/components/ui/Button'
@@ -19,7 +20,7 @@ export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins
   const toast = useToast()
   const f = useForm({
     adminId: adminId ?? admins[0]?.id ?? '', name: '', slug: '', slugTouched: false, planId: plans[0]?.id ?? '', startDate: today,
-    paid: true, mode: 'upi', reference: '', dueOn: today, storageMode: 'supabase' as 'supabase' | 'r2', storageQuotaGb: '1',
+    paid: true, mode: 'upi', reference: '', dueOn: today, storageMode: 'supabase' as 'supabase' | 'r2', storageQuotaGb: '1', layout: 'classic' as 'classic' | 'quick',
   })
   const v = f.values
   const slugError = v.slug ? checkStoreSlug(v.slug) : null
@@ -30,7 +31,7 @@ export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins
     const r = await f.submit<{ id: string }>('/api/master/stores', {
       adminId: v.adminId, name: v.name, slug: v.slug, planId: v.planId, startDate: v.startDate,
       payment: v.paid ? { kind: 'paid', mode: v.mode, reference: v.reference } : { kind: 'due', dueOn: v.dueOn },
-      storageMode: v.storageMode, storageQuotaGb: Number(v.storageQuotaGb) || 1,
+      storageMode: v.storageMode, storageQuotaGb: Number(v.storageQuotaGb) || 1, layout: v.layout,
     })
     if (r) { toast.success('Store created'); router.push(`/master/stores/${r.id}`) }
   }
@@ -79,6 +80,18 @@ export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins
                 </>
               ) : <Input label="Due on" type="date" value={v.dueOn} onChange={(e) => f.set('dueOn', e.target.value)} />}
             </div>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardHeader title="Store theme" description="How customers see and order. The store owner can change it later too." />
+          <CardBody className="grid gap-3 sm:grid-cols-2">
+            {LAYOUTS.map((l) => (
+              <button type="button" key={l.key} onClick={() => f.set('layout', l.key)}
+                className={cn('flex gap-3 rounded-xl border p-4 text-left transition', v.layout === l.key ? 'border-indigo-500 bg-indigo-50/50 ring-4 ring-indigo-500/10' : 'border-zinc-200 hover:border-zinc-300')}>
+                <span className="text-indigo-600">{l.key === 'classic' ? <LayoutGrid className="size-5" /> : <Rows3 className="size-5" />}</span>
+                <span><span className="block text-sm font-semibold">{l.name}</span><span className="mt-0.5 block text-xs text-zinc-500">{l.text}</span></span>
+              </button>
+            ))}
           </CardBody>
         </Card>
         <Card>

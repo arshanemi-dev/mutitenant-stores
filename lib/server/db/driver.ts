@@ -49,7 +49,11 @@ export async function openPglite(dataDir: string | 'memory'): Promise<Db> {
 
 export async function openPostgres(url: string): Promise<Db> {
   const postgres = (await import('postgres')).default
+  // Encrypt every connection that leaves this machine (Supabase etc.), unless the URL sets ?sslmode= itself.
+  const u = new URL(url)
+  const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)
   const sql = postgres(url, {
+    ...(local || u.searchParams.has('sslmode') ? {} : { ssl: 'require' as const }),
     max: 10,
     prepare: false, // Supabase transaction pooler does not keep prepared statements
     types: {

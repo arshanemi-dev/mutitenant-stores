@@ -17,7 +17,8 @@ export const POST = route(async (req) => {
   const input = await body(req, schema)
   const db = await getDb()
   const usage = await planUsage(db, store.id)
-  const lines = await priceCart(db, store.id, input.items, { limit: usage.limit, allowBackorder: settings.checkout.allowBackorder })
+  // A cart is only a request for a quotation: short stock is a warning, not a stop (the seller decides).
+  const lines = await priceCart(db, store.id, input.items, { limit: usage.limit, allowBackorder: settings.checkout.allowBackorder, stock: 'warn' })
   const pos = input.stateCode && isStateCode(input.stateCode) ? input.stateCode : company.stateCode
   const ok = lines.filter((l) => !l.problem)
   const bill = billFor(ok, settings, company, pos)

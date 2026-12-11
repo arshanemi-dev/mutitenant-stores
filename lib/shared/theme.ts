@@ -31,10 +31,17 @@ export const themeSchema = z.object({
   font: z.enum(FONT_KEYS).default('inter'),
   fontScale: z.number().min(0.875).max(1.25).default(1),
   radius: z.enum(['sharp', 'soft', 'round']).default('soft'),
+  /** Theme 1 "classic" = catalog grid + product pages. Theme 2 "quick" = one page, add to cart from the list. */
+  layout: z.enum(['classic', 'quick']).default('classic'),
 })
 export type StoreTheme = z.infer<typeof themeSchema>
 
 export const DEFAULT_THEME: StoreTheme = themeSchema.parse({})
+
+export const LAYOUTS = [
+  { key: 'classic', name: 'Theme 1 · Classic', text: 'Catalog grid, a page for each product, Buy now.' },
+  { key: 'quick', name: 'Theme 2 · Quick order', text: 'One page: photos, colours, sizes and prices on every product. Add to cart turns into − 1 +.' },
+] as const
 
 export const THEME_PRESETS: Array<{ key: string; label: string; theme: Partial<StoreTheme> }> = [
   { key: 'clean', label: 'Clean', theme: { mode: 'light', primary: '#4F46E5', accent: '#F59E0B', font: 'inter', radius: 'soft' } },

@@ -13,7 +13,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
 import type { Company } from '@/lib/server/repos/stores'
 
-export function StoreInfoForm({ storeSlug, storeName, profile, company }: { storeSlug: string; storeName: string; profile: Record<string, any>; company: Company }) {
+export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl, hideLogo }: { storeSlug: string; storeName: string; profile: Record<string, any>; company: Company; saveUrl?: string; hideLogo?: boolean }) {
   const router = useRouter()
   const toast = useToast()
   const f = useForm({
@@ -21,7 +21,7 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company }: { stor
     contactWhatsapp: profile.contactWhatsapp ?? '', contactEmail: profile.contactEmail ?? '',
   })
   async function save() {
-    const r = await f.submit(`/api/admin/${storeSlug}/settings`, { section: 'profile', data: f.values }, 'PATCH')
+    const r = await f.submit(saveUrl ?? `/api/admin/${storeSlug}/settings`, { section: 'profile', data: f.values }, 'PATCH')
     if (r) { toast.success('Store details saved'); router.refresh() }
   }
   const e = (k: string) => f.errors[`data.${k}`]
@@ -47,7 +47,7 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company }: { stor
         </Card>
       </div>
       <div className="space-y-6">
-        <LogoCard storeSlug={storeSlug} url={profile.logoUrl} />
+        {!hideLogo && <LogoCard storeSlug={storeSlug} url={profile.logoUrl} />}
         <Card>
           <CardHeader title={<span className="inline-flex items-center gap-2"><Building2 className="size-4 text-zinc-400" /> Company on bills</span>} description="Set by the platform team. Ask them to change it." />
           <CardBody className="space-y-1 text-sm text-zinc-700">

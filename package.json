@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:reset": "node scripts/reset-dev-db.mjs"
+    "db:reset": "node scripts/reset-dev-db.mjs",
+    "db:sql": "node scripts/build-supabase-sql.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1187.0",

@@ -8,7 +8,10 @@ import { migrate } from '@/lib/server/db/migrate'
 import { seedDemoIfEmpty } from '@/lib/server/db/seed'
 import { createProduct, listStoreProducts, setArchived } from '@/lib/server/repos/products'
 import { planUsage, runSubscriptionClock, changePlanNow } from '@/lib/server/repos/subscriptions'
-import { placeOrder, changeOrderStatus, getOrder } from '@/lib/server/repos/orders'
+import { changeOrderStatus, getOrder, reopenOrder } from '@/lib/server/repos/orders'
+import { changeOpenOrderItem, confirmOpenOrder, openOrderSummary, saveInvoice, sellerSaveQuote, startOpenOrder, suggestInvoiceNo } from '@/lib/server/repos/quotes'
+import { adjustStock, inventoryCsv, inventorySummary, listInventory, listMovements } from '@/lib/server/repos/inventory'
+import { financialYear } from '@/lib/shared/billNumber'
 import { recordPayment, voidPayment, customerLedger, receivables } from '@/lib/server/repos/accounts'
 import { findOrCreateCustomer } from '@/lib/server/repos/customers'
 import { getCompany, getStoreSettings, type StoreRow } from '@/lib/server/repos/stores'
@@ -34,10 +37,12 @@ beforeAll(async () => {
   adminId = store.admin_id
 })
 
-const ctxFor = async (mobile: string) => {
-  const c = await findOrCreateCustomer(db, store.id, { mobile })
-  return { store, settings: await getStoreSettings(db, store), company: (await getCompany(db, store.admin_id))!, customerId: c.id, mobile }
-}
+const ctx = async () => ({ store, settings: await getStoreSettings(db, store), company: (await getCompany(db, store.admin_id))! })
+const buyerOf = (mobile: string) => findOrCreateCustomer(db, store.id, { mobile })
+const versionOf = async (orderId: string) => (await db.query<{ version: number }>('select version from orders where id = $1', [orderId]))[0].version
+const stockOf = async (nodeId: string) => (await db.query<{ stock: number }>('select stock from product_nodes where id = $1', [nodeId]))[0].stock
+const leafOf = async (sku: string, extra = 'n.stock > 5') => (await db.query<{ id: string; product_id: string; stock: number }>(
+  `select n.id, n.product_id, n.stock from product_nodes n join products p on p.id = n.product_id where p.sku = $1 and n.sku is not null and ${extra} order by n.sku limit 1`, [sku]))[0]
 const buyer = { companyName: 'Test Buyer', contactName: 'Tester', billing: { address1: 'Line 1', city: 'Pune', stateCode: '27', pincode: '411001' }, shipping: null }
 
 describe('seed', () => {
@@ -47,8 +52,13 @@ describe('seed', () => {
     expect(n).toBe(6)
     const [{ imgs }] = await db.query<{ imgs: number }>('select count(*)::int as imgs from product_images where store_id = $1', [store.id])
     expect(imgs).toBeGreaterThan(10)
-    const orders = await db.query<{ order_no: string }>('select order_no from orders where store_id = $1 order by order_no', [store.id])
-    expect(orders.map((o) => o.order_no)).toEqual([expect.stringMatching(/^ST\/\d\d-\d\d\/00001$/), expect.stringMatching(/00002$/), expect.stringMatching(/00003$/)])
+    const orders = await db.query<{ order_no: string; status: string }>('select order_no, status from orders where store_id = $1 order by order_no', [store.id])
+    expect(orders).toEqual([
+      { order_no: 'ORD-00001', status: 'delivered' }, { order_no: 'ORD-00002', status: 'confirmed' },
+      { order_no: 'ORD-00003', status: 'placed' }, { order_no: 'ORD-00004', status: 'pending' },
+    ])
+    const bills = await db.query<{ invoice_no: string }>('select invoice_no from invoices where store_id = $1 order by invoice_no', [store.id])
+    expect(bills.map((b) => b.invoice_no)).toEqual([expect.stringMatching(/^ST\/\d\d-\d\d\/00001$/), expect.stringMatching(/^ST\/\d\d-\d\d\/00002$/)])
   })
 
   it('cleans product descriptions', async () => {
@@ -90,41 +100,122 @@ describe('plan product limit', () => {
   })
 })
 
-describe('orders', () => {
-  it('numbers bills in order, ignores a double click, and reduces stock', async () => {
-    const [leaf] = await db.query<{ id: string; product_id: string; stock: number }>(
-      `select n.id, n.product_id, n.stock from product_nodes n join products p on p.id = n.product_id where p.sku = 'SHT-210' and n.sku is not null and n.stock > 5 limit 1`)
-    const ctx = await ctxFor('+919111111111')
-    const input = { idempotencyKey: 'test-key-000000000001', items: [{ productId: leaf.product_id, nodeId: leaf.id, qty: 2 }], buyer }
-    const a = await placeOrder(db, ctx, input)
-    const b = await placeOrder(db, ctx, input)
+describe('quotation orders', () => {
+  let orderId = ''
+  let leafA: { id: string; product_id: string; stock: number }
+  let leafB: { id: string; product_id: string; stock: number }
+
+  it('a shared cart becomes ONE open order; more items join it; a double tap is one order', async () => {
+    const c = await buyerOf('+919111111111')
+    leafA = await leafOf('SHT-210')
+    leafB = (await db.query<any>(`select n.id, n.product_id, n.stock from product_nodes n join products p on p.id = n.product_id where p.sku = 'SHT-210' and n.sku is not null and n.stock > 5 and n.id <> $1 order by n.sku limit 1`, [leafA.id]))[0]
+    const input = { idempotencyKey: 'test-key-000000000001', items: [{ productId: leafA.product_id, nodeId: leafA.id, qty: 2 }] }
+    const a = await startOpenOrder(db, await ctx(), c, input)
+    expect(a).toMatchObject({ created: true, orderNo: 'ORD-00005' })
+    expect((await startOpenOrder(db, await ctx(), c, input)).orderId).toBe(a.orderId)
+    const b = await startOpenOrder(db, await ctx(), c, { idempotencyKey: 'test-key-000000000002', items: [{ productId: leafA.product_id, nodeId: leafA.id, qty: 1 }, { productId: leafB.product_id, nodeId: leafB.id, qty: 3 }] })
     expect(b.orderId).toBe(a.orderId)
-    expect(b.repeated).toBe(true)
-    expect(a.orderNo).toMatch(/00004$/)
-    const [after] = await db.query<{ stock: number }>('select stock from product_nodes where id = $1', [leaf.id])
-    expect(after.stock).toBe(leaf.stock - 2)
-    const o = (await getOrder(db, store.id, a.orderId))!
-    expect(Number(o.order.igst_paise)).toBeGreaterThan(0) // Gujarat seller → Maharashtra buyer = IGST
-    await changeOrderStatus(db, store.id, a.orderId, 'cancelled', { type: 'admin', id: adminId })
-    const [back] = await db.query<{ stock: number }>('select stock from product_nodes where id = $1', [leaf.id])
-    expect(back.stock).toBe(leaf.stock)
+    orderId = a.orderId
+    const s1 = (await openOrderSummary(db, store.id, c.id))!
+    expect(s1.lines.map((l) => [l.nodeId, l.qty])).toEqual([[leafA.id, 3], [leafB.id, 3]])
+    expect(await stockOf(leafA.id)).toBe(leafA.stock) // an open order takes no stock
+    const s2 = (await changeOpenOrderItem(db, await ctx(), c, { productId: leafB.product_id, nodeId: leafB.id, qty: 0 }, 'set'))!
+    expect(s2.lines).toHaveLength(1)
+    expect(s2.version).toBeGreaterThan(s1.version)
   })
 
-  it('refuses more than the stock and a changed total', async () => {
-    const [leaf] = await db.query<{ id: string; product_id: string; stock: number }>(
-      `select n.id, n.product_id, n.stock from product_nodes n join products p on p.id = n.product_id where p.sku = 'SHT-210' and n.stock = 2 limit 1`)
-    const ctx = await ctxFor('+919111111112')
-    await expect(placeOrder(db, ctx, { idempotencyKey: 'test-key-000000000002', items: [{ productId: leaf.product_id, nodeId: leaf.id, qty: 3 }], buyer }))
-      .rejects.toMatchObject({ code: 'CART_PROBLEM' })
-    await expect(placeOrder(db, ctx, { idempotencyKey: 'test-key-000000000003', items: [{ productId: leaf.product_id, nodeId: leaf.id, qty: 1 }], buyer, expectedTotalPaise: 1 }))
-      .rejects.toMatchObject({ code: 'PRICE_CHANGED' })
+  it('the seller sets prices and discounts; stale saves and stale confirms are refused', async () => {
+    const c = await buyerOf('+919111111111')
+    const s = (await openOrderSummary(db, store.id, c.id))!
+    const line = { id: s.lines[0].itemId, productId: leafA.product_id, nodeId: leafA.id, qty: 10, unitPricePaise: 50000, discountPct: 10 }
+    await expect(sellerSaveQuote(db, await ctx(), orderId, adminId, { version: s.version - 1, lines: [line], discount: { kind: 'none', value: 0 } })).rejects.toMatchObject({ code: 'STALE' })
+    await sellerSaveQuote(db, await ctx(), orderId, adminId, { version: s.version, lines: [line], discount: { kind: 'amount', value: 2000 }, sellerNote: 'Best price' })
+    const o = (await getOrder(db, store.id, orderId))!.order
+    expect([Number(o.items_total_paise), Number(o.discount_paise), Number(o.subtotal_paise)]).toEqual([500000, 52000, 448000])
+    expect(Number(o.cgst_paise) + Number(o.sgst_paise)).toBe(22400) // no address yet → seller's state, CGST + SGST
+    await expect(confirmOpenOrder(db, await ctx(), c, orderId, { version: s.version, buyer })).rejects.toMatchObject({ code: 'STALE' })
+    await confirmOpenOrder(db, await ctx(), c, orderId, { version: await versionOf(orderId), buyer })
+    const placed = (await getOrder(db, store.id, orderId))!.order
+    expect(placed.status).toBe('placed')
+    expect(Number(placed.igst_paise)).toBe(22400) // Pune buyer → IGST
+    expect(Number(placed.total_paise)).toBe(470400)
+    expect(await stockOf(leafA.id)).toBe(leafA.stock - 10)
+    await expect(confirmOpenOrder(db, await ctx(), c, orderId, { version: await versionOf(orderId), buyer })).rejects.toMatchObject({ code: 'NOT_OPEN' })
+    // The buyer's next "share" starts a new open order.
+    expect((await startOpenOrder(db, await ctx(), c, { idempotencyKey: 'test-key-000000000003', items: [{ productId: leafA.product_id, nodeId: leafA.id, qty: 1 }] })).orderNo).toBe('ORD-00006')
   })
 
-  it('builds a bill PDF from the snapshot', async () => {
-    const [o] = await db.query<{ id: string }>('select id from orders where store_id = $1 order by order_no limit 1', [store.id])
-    const pdf = await buildBillPdf((await loadBill(db, store.id, o.id))!)
+  it('invoice: the next number is suggested, can be changed, must be unique; only billed orders are owed', async () => {
+    const c = await buyerOf('+919111111111')
+    const fy = financialYear(new Date())
+    expect(await suggestInvoiceNo(db, store.id, 'ST')).toBe(`ST/${fy}/00003`)
+    expect((await customerLedger(db, store.id, c.id)).balancePaise).toBe(0) // placed but not billed yet
+    await expect(saveInvoice(db, await ctx(), orderId, adminId, `ST/${fy}/00001`)).rejects.toMatchObject({ code: 'INVOICE_TAKEN' })
+    expect(await saveInvoice(db, await ctx(), orderId, adminId)).toEqual({ invoiceNo: `ST/${fy}/00003`, created: true })
+    expect((await customerLedger(db, store.id, c.id)).balancePaise).toBe(470400)
+    expect(await saveInvoice(db, await ctx(), orderId, adminId, `ST/${fy}/00010`)).toEqual({ invoiceNo: `ST/${fy}/00010`, created: false })
+    expect(await suggestInvoiceNo(db, store.id, 'ST')).toBe(`ST/${fy}/00011`)
+    expect((await customerLedger(db, store.id, c.id)).balancePaise).toBe(470400) // renumbering does not bill twice
+    const pdf = await buildBillPdf((await loadBill(db, store.id, orderId))!)
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
-    expect(pdf.byteLength).toBeGreaterThan(20000)
+    // Cancel: stock back, and a credit note cancels the bill.
+    await changeOrderStatus(db, store.id, orderId, 'cancelled', { type: 'admin', id: adminId })
+    expect(await stockOf(leafA.id)).toBe(leafA.stock)
+    expect((await customerLedger(db, store.id, c.id)).balancePaise).toBe(0)
+  })
+
+  it('a placed order without a bill can be reopened (stock comes back) and confirmed again', async () => {
+    const [o3] = await db.query<{ id: string; customer_id: string }>(`select id, customer_id from orders where store_id = $1 and order_no = 'ORD-00003'`, [store.id])
+    const [line] = await db.query<{ node_id: string; qty: number }>('select node_id, qty from order_items where order_id = $1 order by position limit 1', [o3.id])
+    const before = await stockOf(line.node_id)
+    await reopenOrder(db, store.id, o3.id, adminId)
+    expect((await getOrder(db, store.id, o3.id))!.order.status).toBe('pending')
+    expect(await stockOf(line.node_id)).toBe(before + line.qty)
+    const [kavya] = await db.query<any>('select * from customers where id = $1', [o3.customer_id])
+    await confirmOpenOrder(db, await ctx(), kavya, o3.id, { version: await versionOf(o3.id), buyer })
+    expect(await stockOf(line.node_id)).toBe(before)
+  })
+
+  it('confirm refuses more than the stock (a quotation may ask for more)', async () => {
+    const tight = await leafOf('SHT-210', 'n.stock = 2')
+    const c = await buyerOf('+919111111112')
+    const r = await startOpenOrder(db, await ctx(), c, { idempotencyKey: 'test-key-000000000004', items: [{ productId: tight.product_id, nodeId: tight.id, qty: 3 }] })
+    await expect(confirmOpenOrder(db, await ctx(), c, r.orderId, { version: await versionOf(r.orderId), buyer })).rejects.toMatchObject({ code: 'STOCK' })
+    expect((await getOrder(db, store.id, r.orderId))!.order.status).toBe('pending')
+  })
+
+  it('a double-tap key never returns another customer’s order', async () => {
+    const leaf = await leafOf('KRT-101', 'n.stock > 20')
+    const input = { idempotencyKey: 'shared-key-000000000009', items: [{ productId: leaf.product_id, nodeId: leaf.id, qty: 4 }] }
+    await startOpenOrder(db, await ctx(), await buyerOf('+919444444441'), input)
+    await expect(startOpenOrder(db, await ctx(), await buyerOf('+919444444442'), input)).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' })
+  })
+})
+
+describe('inventory', () => {
+  it('adds, removes and sets stock with a reason, and logs every change', async () => {
+    const leaf = await leafOf('KTS-120')
+    const ref = { productId: leaf.product_id, nodeId: leaf.id }
+    expect(await adjustStock(db, store.id, adminId, { ...ref, mode: 'add', qty: 50, reason: 'purchase', note: 'New lot' })).toEqual({ stock: leaf.stock + 50, changed: true })
+    expect((await adjustStock(db, store.id, adminId, { ...ref, mode: 'remove', qty: 5, reason: 'damage' })).stock).toBe(leaf.stock + 45)
+    await expect(adjustStock(db, store.id, adminId, { ...ref, mode: 'remove', qty: 999999, reason: 'damage' })).rejects.toMatchObject({ status: 400 })
+    expect((await adjustStock(db, store.id, adminId, { ...ref, mode: 'set', qty: 0, reason: 'correction' })).stock).toBe(0)
+    const moves = await listMovements(db, store.id, { ...ref })
+    expect(moves.slice(0, 3).map((m) => [m.reason, m.delta, m.stock_after])).toEqual([['correction', -(leaf.stock + 45), 0], ['damage', -5, leaf.stock + 45], ['purchase', 50, leaf.stock + 50]])
+    const out = await listInventory(db, store.id, { filter: 'out' })
+    expect(out.rows.some((r) => r.node_id === leaf.id)).toBe(true)
+  })
+
+  it('tracks stock of products with no options too, and exports CSV', async () => {
+    const [dupatta] = await db.query<{ id: string; stock: number }>(`select id, stock from products where store_id = $1 and sku = 'DPT-150'`, [store.id])
+    expect(dupatta.stock).toBe(50) // 60 opening − 10 in the delivered order
+    expect((await adjustStock(db, store.id, adminId, { productId: dupatta.id, nodeId: null, mode: 'add', qty: 5, reason: 'purchase' })).stock).toBe(55)
+    const sum = await inventorySummary(db, store.id)
+    expect(sum.items).toBeGreaterThan(20)
+    expect(sum.valuePaise).toBeGreaterThan(0)
+    const csv = await inventoryCsv(db, store.id)
+    expect(csv).toContain('Product,Option,SKU,Stock')
+    expect(csv).toContain('DPT-150')
   })
 })
 
@@ -182,17 +273,6 @@ describe('otp', () => {
     const ok = await verifyOtp(db, { challengeId, code, purpose: 'customer_login', identifier: '+919222222222' })
     expect(ok.storeId).toBe(store.id)
     await expect(verifyOtp(db, { challengeId, code, purpose: 'customer_login', identifier: '+919222222222' })).rejects.toMatchObject({ code: 'otp_dead' })
-  })
-})
-
-describe('order double-click key', () => {
-  it('never returns another customer’s order', async () => {
-    const [leaf] = await db.query<{ id: string; product_id: string }>(
-      `select n.id, n.product_id from product_nodes n join products p on p.id = n.product_id where p.sku = 'KRT-101' and n.sku is not null and n.stock > 20 limit 1`)
-    const input = { idempotencyKey: 'shared-key-000000000009', items: [{ productId: leaf.product_id, nodeId: leaf.id, qty: 4 }], buyer }
-    const first = await placeOrder(db, await ctxFor('+919444444441'), input)
-    expect(first.repeated).toBe(false)
-    await expect(placeOrder(db, await ctxFor('+919444444442'), input)).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' })
   })
 })
 

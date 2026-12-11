@@ -10,17 +10,17 @@ import { Switch } from '@/components/ui/Switch'
 import { useToast } from '@/components/ui/Toast'
 import type { BillSettings } from '@/lib/shared/schemas'
 
-export function BillSettingsForm({ storeSlug, bill, hasGstin, nextNo }: { storeSlug: string; bill: BillSettings; hasGstin: boolean; nextNo: string }) {
+export function BillSettingsForm({ storeSlug, bill, hasGstin, nextNo, saveUrl }: { storeSlug: string; bill: BillSettings; hasGstin: boolean; nextNo: string; saveUrl?: string }) {
   const router = useRouter()
   const toast = useToast()
   const f = useForm({
-    title: bill.title, prefix: bill.prefix, priceMode: bill.priceMode, roundOff: bill.roundOff, accountName: bill.accountName ?? '', accountNo: bill.accountNo ?? '', ifsc: bill.ifsc ?? '',
-    bankName: bill.bankName ?? '', upiId: bill.upiId ?? '', terms: bill.terms ?? '', paymentNote: bill.paymentNote ?? '', sendToCustomer: bill.sendToCustomer, sendToAdmin: bill.sendToAdmin,
+    title: bill.title, prefix: bill.prefix, priceMode: bill.priceMode, roundOff: bill.roundOff,
+    terms: bill.terms ?? '', sendToCustomer: bill.sendToCustomer, sendToAdmin: bill.sendToAdmin,
   })
   const v = f.values
   const e = (k: string) => f.errors[`data.${k}`]
   async function save() {
-    const r = await f.submit(`/api/admin/${storeSlug}/settings`, { section: 'bill', data: v }, 'PATCH')
+    const r = await f.submit(saveUrl ?? `/api/admin/${storeSlug}/settings`, { section: 'bill', data: v }, 'PATCH')
     if (r) { toast.success('Bill settings saved', 'New bills use them. Old bills never change.'); router.refresh() }
   }
   return (
@@ -41,15 +41,9 @@ export function BillSettingsForm({ storeSlug, bill, hasGstin, nextNo }: { storeS
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title={<span className="inline-flex items-center gap-2"><Landmark className="size-4 text-zinc-400" /> Payment details on the bill</span>} description="A UPI QR code with the bill amount is printed when you add a UPI ID." />
-          <CardBody className="grid gap-4 sm:grid-cols-2">
-            <Input label="Account name" value={v.accountName} onChange={(x) => f.set('accountName', x.target.value)} error={e('accountName')} />
-            <Input label="Account number" value={v.accountNo} onChange={(x) => f.set('accountNo', x.target.value.replace(/\D/g, ''))} error={e('accountNo')} inputMode="numeric" />
-            <Input label="IFSC" value={v.ifsc} onChange={(x) => f.set('ifsc', x.target.value.toUpperCase())} error={e('ifsc')} className="font-mono uppercase" />
-            <Input label="Bank and branch" value={v.bankName} onChange={(x) => f.set('bankName', x.target.value)} error={e('bankName')} />
-            <Input label="UPI ID" value={v.upiId} onChange={(x) => f.set('upiId', x.target.value.trim())} error={e('upiId')} placeholder="yourname@bank" fieldClassName="sm:col-span-2" />
-            <Input label="Payment note" value={v.paymentNote} onChange={(x) => f.set('paymentNote', x.target.value)} error={e('paymentNote')} fieldClassName="sm:col-span-2" placeholder="Please share the payment screenshot on WhatsApp." />
-            <Textarea label="Terms and conditions" rows={4} value={v.terms} onChange={(x) => f.set('terms', x.target.value)} error={e('terms')} fieldClassName="sm:col-span-2" />
+          <CardHeader title={<span className="inline-flex items-center gap-2"><Landmark className="size-4 text-zinc-400" /> Terms on the bill</span>} description="Bills show your company, the buyer, products, tax and totals — no bank account or payment QR." />
+          <CardBody>
+            <Textarea label="Terms and conditions" rows={4} value={v.terms} onChange={(x) => f.set('terms', x.target.value)} error={e('terms')} placeholder={'1. Goods once sold will not be taken back.\n2. Subject to Surat jurisdiction.'} />
           </CardBody>
         </Card>
       </div>

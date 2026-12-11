@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/lib/client/api'
 import type { CartLine } from './Cart'
 
-export type PricedLine = { productId: string; nodeId: string | null; qty: number; title: string; slug: string; sku: string; variantLabel: string | null; unitPricePaise: number; linePaise: number; image: string | null; stock: number | null; minOrderQty: number; unit: string; problem: string | null }
+export type PricedLine = { productId: string; nodeId: string | null; qty: number; title: string; slug: string; sku: string; variantLabel: string | null; unitPricePaise: number; linePaise: number; image: string | null; stock: number | null; minOrderQty: number; unit: string; problem: string | null; warning: string | null }
 export type Totals = { subtotalPaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; roundOffPaise: number; totalPaise: number; intraState: boolean }
 export type Priced = { lines: PricedLine[]; totals: Totals; priceMode: 'exclusive' | 'inclusive'; gstCharged: boolean; sellerState: string }
 

@@ -6,13 +6,16 @@ import { z } from 'zod'
 
 const isProd = process.env.NODE_ENV === 'production'
 const devDefault = (v: string) => (isProd ? undefined : v)
+// Demo data goes into the local PGlite database by default. A real Postgres / Supabase gets it only
+// when SEED_DEMO=true is set on purpose, and never in production (lib/server/db/index.ts).
+const realDb = !!process.env.DATABASE_URL && !process.env.DATABASE_URL.startsWith('pglite:')
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   APP_HOST: z.string().default('app.localhost:3030'),
   PLATFORM_DOMAIN: z.string().default('localhost:3030'),
   DATABASE_URL: z.string().optional(),
-  SEED_DEMO: z.enum(['true', 'false']).default(isProd ? 'false' : 'true'),
+  SEED_DEMO: z.enum(['true', 'false']).default(isProd || realDb ? 'false' : 'true'),
   SESSION_SECRET: z.string().min(32).default(devDefault('dev-session-secret-change-me-0123456789abcdef')!),
   OTP_HMAC_SECRET: z.string().min(32).default(devDefault('dev-otp-secret-change-me-0123456789abcdefghij')!),
   /** base64 of 32 random bytes. Rotation: add DATA_ENCRYPTION_KEY_v2 later (plans/04 §9). */
@@ -31,6 +34,10 @@ const schema = z.object({
   MSG91_WHATSAPP_NUMBER: z.string().optional(),
   MSG91_WA_OTP_TEMPLATE: z.string().optional(),
   MSG91_WA_LANGUAGE: z.string().default('en'),
+  /** The WhatsApp template's namespace, from MSG91 (optional; the admin panel sends it too). */
+  MSG91_WA_NAMESPACE: z.string().optional(),
+  /** 'false' when the OTP template has no copy-code / URL button. */
+  MSG91_WA_OTP_BUTTON: z.enum(['true', 'false']).default('true'),
   MSG91_SMS_TEMPLATE_ID: z.string().optional(),
   MSG91_SMS_OTP_VAR: z.string().default('VAR1'),
   TURNSTILE_SECRET_KEY: z.string().optional(),

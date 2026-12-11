@@ -59,6 +59,7 @@ export const storeCreateSchema = z.object({
   ]),
   storageMode: z.enum(['supabase', 'r2']).default('supabase'),
   storageQuotaGb: z.number().min(1).max(1000).default(1),
+  layout: z.enum(['classic', 'quick']).default('classic'),
 })
 
 export const planSchema = z.object({
@@ -101,6 +102,8 @@ export const productSchema = z.object({
   status: z.enum(['draft', 'active']),
   levels: z.array(levelSchema).max(3),
   nodes: z.array(nodeSchema).max(400),
+  /** Stock of a product with no options (colours/sizes). null = not tracked. */
+  stock: z.number().int().min(0).max(10_000_000).nullable().optional(),
 })
 export type ProductInput = z.infer<typeof productSchema>
 
@@ -113,12 +116,59 @@ export const buyerSchema = z.object({
   shipping: addressSchema.nullable(), // null = same as billing
 })
 
-export const checkoutSchema = z.object({
+const cartItem = z.object({ productId: z.uuid(), nodeId: z.uuid().nullable(), qty: z.number().int().min(1).max(100000) })
+
+/** The buyer's cart becomes an open order (plans/16 §2). */
+export const startOrderSchema = z.object({
   idempotencyKey: z.string().min(16).max(64),
-  items: z.array(z.object({ productId: z.uuid(), nodeId: z.uuid().nullable(), qty: z.number().int().min(1).max(100000) })).min(1).max(100),
+  items: z.array(cartItem).min(1).max(100),
+})
+
+/** Add / change / remove one product in the buyer's open order (qty 0 removes it). */
+export const openOrderItemSchema = z.object({
+  productId: z.uuid(),
+  nodeId: z.uuid().nullable(),
+  qty: z.number().int().min(0).max(100000),
+  mode: z.enum(['add', 'set']).default('set'),
+})
+
+/** The buyer confirms the open order with the version they saw. */
+export const confirmOrderSchema = z.object({
+  version: z.number().int().min(1),
   buyer: buyerSchema,
   notes: optionalText(500),
-  expectedTotalPaise: z.number().int().optional(),
+})
+
+/** The seller's edit of an open order: quantity, rate and % discount per line, and an order discount. */
+export const sellerQuoteSchema = z.object({
+  version: z.number().int().min(1),
+  lines: z.array(z.object({
+    id: z.uuid().optional(), // missing = a product the seller is adding
+    productId: z.uuid(),
+    nodeId: z.uuid().nullable(),
+    qty: z.number().int().min(1, 'Quantity must be at least 1').max(100000),
+    unitPricePaise: paiseField,
+    discountPct: z.number().min(0).max(100),
+  })).min(1, 'Keep at least one product, or cancel the order').max(200),
+  discount: z.object({ kind: z.enum(['none', 'pct', 'amount']), value: z.number().min(0).max(1_000_000_000_00) }),
+  sellerNote: optionalText(500),
+})
+
+export const invoiceNoSchema = z.object({
+  invoiceNo: z.string().trim().toUpperCase().min(1, 'Enter the invoice number').max(16, 'At most 16 characters (GST rule)')
+    .regex(/^[A-Z0-9/-]+$/, 'Use letters, numbers, / and - only'),
+})
+
+export const STOCK_REASONS = {
+  purchase: 'Stock received', damage: 'Damaged or lost', correction: 'Count correction', return: 'Returned by customer', adjust: 'Other',
+} as const
+export const stockAdjustSchema = z.object({
+  productId: z.uuid(),
+  nodeId: z.uuid().nullable(),
+  mode: z.enum(['add', 'remove', 'set']),
+  qty: z.number().int().min(0).max(10_000_000),
+  reason: z.enum(['purchase', 'damage', 'correction', 'return', 'adjust']),
+  note: optionalText(200),
 })
 
 export const paymentSchema = z.object({
@@ -172,9 +222,11 @@ export const customerSchema = z.object({
 
 export const managerSchema = z.object({ name: text(60, 2), mobile: mobileField })
 
-export const ORDER_STATUSES = ['placed', 'confirmed', 'packed', 'dispatched', 'delivered', 'cancelled', 'returned'] as const
+export const ORDER_STATUSES = ['pending', 'placed', 'confirmed', 'packed', 'dispatched', 'delivered', 'cancelled', 'returned'] as const
 export type OrderStatus = (typeof ORDER_STATUSES)[number]
+/** What the seller can move an order to. pending → placed happens only when the buyer confirms. */
 export const ORDER_FLOW: Record<OrderStatus, OrderStatus[]> = {
+  pending: ['cancelled'],
   placed: ['confirmed', 'cancelled'],
   confirmed: ['packed', 'cancelled'],
   packed: ['dispatched', 'cancelled'],

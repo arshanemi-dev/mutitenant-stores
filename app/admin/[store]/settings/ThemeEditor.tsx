@@ -2,16 +2,16 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AArrowDown, AArrowUp, Check, Moon, ShoppingCart, Sun } from 'lucide-react'
+import { AArrowDown, AArrowUp, Check, LayoutGrid, Minus, Moon, Plus, Rows3, ShoppingCart, Sun } from 'lucide-react'
 import { api, errorText } from '@/lib/client/api'
 import { cn } from '@/lib/shared/cn'
-import { FONT_LIST, FONT_SCALE_STEPS, THEME_PRESETS, contrastRatio, themeCssVars, type StoreTheme } from '@/lib/shared/theme'
+import { FONT_LIST, FONT_SCALE_STEPS, LAYOUTS, THEME_PRESETS, contrastRatio, themeCssVars, type StoreTheme } from '@/lib/shared/theme'
 import { initials } from '@/lib/shared/text'
 import { Button } from '@/components/ui/Button'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { useToast } from '@/components/ui/Toast'
 
-export function ThemeEditor({ storeSlug, theme: initial, storeName, logoUrl }: { storeSlug: string; theme: StoreTheme; storeName: string; logoUrl?: string }) {
+export function ThemeEditor({ storeSlug, theme: initial, storeName, logoUrl, saveUrl }: { storeSlug: string; theme: StoreTheme; storeName: string; logoUrl?: string; saveUrl?: string }) {
   const router = useRouter()
   const toast = useToast()
   const [t, setT] = useState<StoreTheme>(initial)
@@ -24,7 +24,7 @@ export function ThemeEditor({ storeSlug, theme: initial, storeName, logoUrl }: {
 
   async function save() {
     setBusy(true)
-    try { await api(`/api/admin/${storeSlug}/settings`, { method: 'PATCH', body: { section: 'theme', data: t } }); toast.success('Theme saved', 'Your store uses it right away.'); router.refresh() }
+    try { await api(saveUrl ?? `/api/admin/${storeSlug}/settings`, { method: 'PATCH', body: { section: 'theme', data: t } }); toast.success('Theme saved', 'The store uses it right away.'); router.refresh() }
     catch (e) { toast.error('Could not save', errorText(e)) } finally { setBusy(false) }
   }
 
@@ -32,7 +32,22 @@ export function ThemeEditor({ storeSlug, theme: initial, storeName, logoUrl }: {
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <div className="space-y-6">
         <Card>
-          <CardHeader title="Start from a theme" />
+          <CardHeader title="Store layout" description="How customers see and order your products." />
+          <CardBody className="grid gap-3 sm:grid-cols-2">
+            {LAYOUTS.map((l) => {
+              const on = t.layout === l.key
+              return (
+                <button key={l.key} type="button" role="radio" aria-checked={on} onClick={() => setT((x) => ({ ...x, layout: l.key }))}
+                  className={cn('flex gap-3 rounded-xl border p-4 text-left transition', on ? 'border-indigo-500 bg-indigo-50/50 ring-4 ring-indigo-500/10' : 'border-zinc-200 hover:border-zinc-300')}>
+                  <span className={cn('grid size-10 shrink-0 place-items-center rounded-lg', on ? 'bg-indigo-600 text-white' : 'bg-zinc-100 text-zinc-500')}>{l.key === 'classic' ? <LayoutGrid className="size-5" /> : <Rows3 className="size-5" />}</span>
+                  <span><span className="flex items-center gap-2 text-sm font-semibold text-zinc-900">{l.name}{on && <Check className="size-4 text-indigo-600" />}</span><span className="mt-0.5 block text-xs text-zinc-500">{l.text}</span></span>
+                </button>
+              )
+            })}
+          </CardBody>
+        </Card>
+        <Card>
+          <CardHeader title="Start from a colour set" />
           <CardBody className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {THEME_PRESETS.map((p) => {
               const on = t.preset === p.key
@@ -144,6 +159,25 @@ function Preview({ theme, name, logo }: { theme: StoreTheme; name: string; logo?
           <p className="mt-1 text-[1.35em] font-bold leading-tight">Festive collection is here</p>
           <span className="mt-3 inline-block rounded-[var(--st-radius-sm)] bg-[var(--st-accent)] px-3 py-1.5 text-[0.8em] font-semibold text-[var(--st-on-accent)]">Shop now</span>
         </div>
+        {theme.layout === 'quick' ? (
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            {items.slice(0, 2).map(([title, price, c]) => (
+              <div key={title} className="overflow-hidden rounded-[var(--st-radius-lg)] border border-[var(--st-border)] bg-[var(--st-card)]">
+                <div className="aspect-[4/3]" style={{ background: `linear-gradient(160deg, ${c}33, ${c})` }} />
+                <div className="space-y-2 p-3">
+                  <div className="flex gap-1.5">{['#3F51B5', '#9B111E', '#C9971C'].map((h) => <span key={h} className="size-[1.1em] rounded-full ring-1 ring-black/10" style={{ background: h }} />)}</div>
+                  <div className="flex gap-1">{['S', 'M', 'L', 'XL'].map((z, i) => <span key={z} className={`rounded-[var(--st-radius-sm)] border px-1.5 py-0.5 text-[0.65em] ${i === 1 ? 'border-[var(--st-primary)] bg-[var(--st-primary)] text-[var(--st-on-primary)]' : 'border-[var(--st-border)]'}`}>{z}</span>)}</div>
+                  <p className="text-[0.95em] font-bold">{price}</p>
+                  <p className="truncate text-[0.8em] font-medium">{title}</p>
+                  <p className="text-[0.7em] text-[var(--st-muted)]">Soft cotton with a block print, colour-fast… <span className="text-[var(--st-primary)]">More details</span></p>
+                  {title === 'Cotton Kurti'
+                    ? <span className="flex items-center justify-between rounded-[var(--st-radius-sm)] bg-[var(--st-primary)] px-2 py-1 text-[0.75em] font-semibold text-[var(--st-on-primary)]"><Minus className="size-[1em]" /> 2 in cart <Plus className="size-[1em]" /></span>
+                    : <span className="block rounded-[var(--st-radius-sm)] border border-[var(--st-primary)] py-1 text-center text-[0.75em] font-semibold text-[var(--st-primary)]">Add to cart</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="mt-4 grid grid-cols-3 gap-3">
           {items.map(([title, price, c]) => (
             <div key={title} className="overflow-hidden rounded-[var(--st-radius-lg)] border border-[var(--st-border)] bg-[var(--st-card)]">
@@ -156,6 +190,7 @@ function Preview({ theme, name, logo }: { theme: StoreTheme; name: string; logo?
             </div>
           ))}
         </div>
+        )}
         <p className="mt-4 text-[0.8em] text-[var(--st-muted)]">Prices are before GST. Your bill comes on WhatsApp.</p>
       </div>
     </div>

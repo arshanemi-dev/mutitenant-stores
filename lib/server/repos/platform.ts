@@ -27,7 +27,7 @@ export async function createStore(db: Db, input: StoreInput, actorId: string) {
         [input.adminId, input.name, input.slug, input.storageMode, Math.round(input.storageQuotaGb * 1024 ** 3), actorId])
       await q.query(`insert into store_domains (store_id, host, kind, status, is_primary) values ($1, $2, 'subdomain', 'active', true)`, [store.id, storeHost(input.slug)])
       await q.query(`insert into store_settings (store_id, profile, theme, bill_settings) values ($1, $2::jsonb, $3::jsonb, $4::jsonb)`,
-        [store.id, JSON.stringify({ displayName: input.name }), JSON.stringify(DEFAULT_THEME), JSON.stringify({ prefix: defaultPrefix(input.name) })])
+        [store.id, JSON.stringify({ displayName: input.name }), JSON.stringify({ ...DEFAULT_THEME, layout: input.layout }), JSON.stringify({ prefix: defaultPrefix(input.name) })])
       const start = parseStart(input.startDate)
       const sub = await startSubscription(q, {
         storeId: store.id, plan, start, createdBy: actorId,
