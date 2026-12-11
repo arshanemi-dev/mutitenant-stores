@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { ApiError, body, route } from '@/lib/server/api'
 import { getDb } from '@/lib/server/db'
 import { requireMaster } from '@/lib/server/auth/guards'
-import { closePlanRequest, updateStoreSettings } from '@/lib/server/repos/platform'
+import { closePlanRequest, connectOwnSupabase, disconnectOwnSupabase, updateStoreSettings } from '@/lib/server/repos/platform'
 import { changePlanNow, recordPlatformPayment, renewSubscription } from '@/lib/server/repos/subscriptions'
 import { audit } from '@/lib/server/security/limits'
 
@@ -14,6 +14,8 @@ const schema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('payment'), subscriptionId: z.uuid(), amountPaise: z.number().int().min(1), mode, reference: z.string().max(60).optional(), receivedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
   z.object({ action: z.literal('void_payment'), paymentId: z.uuid(), reason: z.string().trim().min(3).max(200) }),
   z.object({ action: z.literal('close_request'), requestId: z.uuid(), status: z.enum(['done', 'rejected']) }),
+  z.object({ action: z.literal('own_supabase_connect'), url: z.string().trim().min(10).max(200), secretKey: z.string().trim().max(400).optional(), dbUrl: z.string().trim().max(500).optional() }),
+  z.object({ action: z.literal('own_supabase_disconnect') }),
 ])
 
 export const PATCH = route<{ params: Promise<{ id: string }> }>(async (req, { params }) => {
@@ -47,5 +49,7 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(async (req, { pa
       return { ok: true }
     }
     case 'close_request': await closePlanRequest(db, input.requestId, input.status, user.id); return { ok: true }
+    case 'own_supabase_connect': return { ok: true, ...(await connectOwnSupabase(db, id, input, user.id)) }
+    case 'own_supabase_disconnect': await disconnectOwnSupabase(db, id, user.id); return { ok: true }
   }
 })

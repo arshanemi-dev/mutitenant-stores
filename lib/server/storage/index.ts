@@ -4,7 +4,7 @@ import { ApiError } from '../api'
 import type { Db, Queryable } from '../db'
 import { lockStore } from '../repos/subscriptions'
 import type { StoreRow } from '../repos/stores'
-import { asFiles, deleteFiles, fileFromUrl, getFile, imageKey, logoKey, mediaUrl, presignUpload, providerForStore, putFile, type StoredFile } from './providers'
+import { asFiles, deleteFiles, fileFromUrl, fileUrl, getFile, imageKey, logoKey, presignUpload, providerForStore, putFile, rawKey, type Provider, type StoredFile } from './providers'
 
 // Files (plans/12-storage-and-quotas.md). Every stored file is a row in storage_objects, so a
 // store's usage is one SUM. Where a NEW file goes follows the store's storage setting from the
@@ -79,14 +79,14 @@ export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: Upl
       `insert into storage_objects (store_id, provider, object_key, bytes, kind, status, reserved_until, meta)
        values ($1, $4, 'pending', $2, 'raw_upload', 'reserved', now() + interval '15 minutes', $3::jsonb) returning id`,
       [store.id, t.bytes, JSON.stringify({ kind: t.kind, productId: t.productId ?? null, galleryId: t.galleryId ?? null, contentType: t.contentType }), provider])
-    const key = `raw/${store.id}/${row.id}`
+    const key = rawKey(provider, store.id, row.id)
     await q.query('update storage_objects set object_key = $2 where id = $1', [row.id, key])
     return { id: row.id, key }
   })
   const route = `/api/admin/${store.slug}/uploads/${ticket.id}`
   // R2: the browser PUTs the file straight to the bucket, then asks the server to finish (confirmUrl).
   // Own disk: the browser PUTs the file to this app, which finishes at once.
-  if (provider === 'r2') return { id: ticket.id, uploadUrl: await presignUpload(ticket.key, t.contentType), method: 'PUT' as const, confirmUrl: route }
+  if (provider !== 'local') return { id: ticket.id, uploadUrl: await presignUpload(ticket.key, t.contentType, 900, provider), method: 'PUT' as const, confirmUrl: route }
   return { id: ticket.id, uploadUrl: route, method: 'PUT' as const, confirmUrl: null }
 }
 
@@ -151,8 +151,8 @@ export async function receiveUpload(db: Db, store: StoreRow, ticketId: string, b
 /** R2 upload: the browser already put the file in the bucket; read it back, make the WebP sizes, drop the original. */
 export async function confirmUpload(db: Db, store: StoreRow, ticketId: string) {
   const t = await liveTicket(db, store, ticketId)
-  if (t.provider !== 'r2') throw new ApiError(400, 'Nothing to confirm for this upload')
-  const raw: StoredFile = { provider: 'r2', key: t.object_key }
+  if (t.provider !== 'r2' && t.provider !== 'supabase') throw new ApiError(400, 'Nothing to confirm for this upload')
+  const raw: StoredFile = { provider: t.provider as Provider, key: t.object_key }
   let bytes: Buffer
   try { bytes = await getFile(raw) } catch { throw new ApiError(400, 'The photo did not reach storage. Please try again.') }
   try {
@@ -179,6 +179,7 @@ export async function saveProductImage(db: Db, store: StoreRow, o: { productId: 
   const imageId = crypto.randomUUID()
   const provider = providerForStore(store)
   const files: StoredFile[] = variants.map((v) => ({ provider, key: imageKey(provider, store, imageId, v.width) }))
+  const links = await Promise.all(files.map(fileUrl))
   try {
     await Promise.all(variants.map((v, i) => putFile(files[i], v.data)))
   } catch (e) {
@@ -201,7 +202,7 @@ export async function saveProductImage(db: Db, store: StoreRow, o: { productId: 
           [store.id, provider, files[i].key, v.data.byteLength, JSON.stringify({ imageId, width: v.width })])
         ids.push(r.id)
       }
-      const urls = Object.fromEntries(variants.map((v, i) => [String(v.width), mediaUrl(provider, files[i].key)]))
+      const urls = Object.fromEntries(variants.map((v, i) => [String(v.width), links[i]]))
       const largest = variants[variants.length - 1]
       const [img] = await q.query<any>(
         `insert into product_images (id, store_id, product_id, gallery_id, storage_object_ids, variants, width, height, bytes, alt, position)
@@ -256,7 +257,7 @@ export async function saveLogo(db: Db, store: StoreRow, input: Buffer) {
     console.error('[storage] logo upload failed', provider, e)
     throw new ApiError(502, 'Could not save the logo to storage. Please try again.')
   }
-  const url = mediaUrl(provider, file.key)
+  const url = await fileUrl(file)
   const old = await db.tx(async (q) => {
     await lockStore(q, store.id)
     assertQuota(await storageUsage(q, store), variants[0].data.byteLength)
@@ -287,6 +288,6 @@ export async function removeLogo(db: Db, storeId: string) {
 export async function sweepReservations(db: Db) {
   const rows = await db.query<{ provider: string; object_key: string }>(
     `update storage_objects set status = 'deleted' where status = 'reserved' and reserved_until < now() returning provider, object_key`)
-  await deleteFiles(asFiles(rows.filter((r) => r.provider === 'r2'))) // uploads that reached R2 but were never finished
+  await deleteFiles(asFiles(rows.filter((r) => r.provider === 'r2' || r.provider === 'supabase'))) // uploads that reached R2 but were never finished
   return rows.length
 }

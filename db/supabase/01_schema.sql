@@ -5,6 +5,7 @@
 -- Supabase's public Data API out (the app talks to the database only from its own server).
 -- Migrations inside, in order:
 --   • platform/0001_platform.sql
+--   • platform/0002_own_storage.sql
 --   • store/0001_store.sql
 --   • store/0002_quotes_inventory.sql
 --   • store/0003_lock_data_api.sql
@@ -310,6 +311,29 @@ create table platform_settings (
 $m_platform_0001_platform_sql$;
   insert into _platform_migrations (version, checksum) values ('platform/0001_platform.sql', '9f560235090e13570677a6a14b0514b58228c40433d34fdd61366dc51b91f39c');
   raise notice 'applied platform/0001_platform.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- platform/0002_own_storage.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'platform/0002_own_storage.sql') then
+    raise notice 'skip platform/0002_own_storage.sql (already applied)';
+    return;
+  end if;
+  execute $m_platform_0002_own_storage_sql$
+-- A store can be connected to the SELLER'S OWN Supabase project. Its photos then go to that
+-- project's Storage (bucket "store-media"), always with a 1 GB limit ("own_supabase").
+-- The project keys are saved encrypted (AES-256-GCM, DATA_ENCRYPTION_KEY) and never sent to a browser.
+alter table stores add column if not exists own_supabase_enc text;
+alter table stores add column if not exists own_supabase_checked_at timestamptz;
+
+alter table stores drop constraint if exists stores_storage_mode_check;
+alter table stores add constraint stores_storage_mode_check check (storage_mode in ('supabase', 'r2', 'own_supabase'));
+$m_platform_0002_own_storage_sql$;
+  insert into _platform_migrations (version, checksum) values ('platform/0002_own_storage.sql', '33acf9a252fc00ff884f5dac0a3fb02da979d9aaf0e964fe276efe2a851f261c');
+  raise notice 'applied platform/0002_own_storage.sql';
 end $outer$;
 
 -- ─────────────────────────────────────────────────────────────────────────────

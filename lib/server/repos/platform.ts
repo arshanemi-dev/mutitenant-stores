@@ -6,6 +6,7 @@ import { isUniqueViolation, type Db, type Queryable } from '../db'
 import { audit } from '../security/limits'
 import { getPlan, parseStart, recordPlatformPayment, startSubscription, syncStoreStatus } from './subscriptions'
 import { storageUsage } from '../storage'
+import { cleanProjectUrl, forgetOwnSupabase, openOwnSupabase, sealOwnSupabase, SELLER_QUOTA_BYTES, testOwnSupabase } from '../storage/sellerSupabase'
 import { PERIOD_MONTHS } from '@/lib/shared/periods'
 import type { planSchema, storeCreateSchema } from '@/lib/shared/schemas'
 import { defaultPrefix } from '@/lib/shared/billNumber'
@@ -78,10 +79,52 @@ export async function getStoreDetail(q: Queryable, id: string) {
   return { store: s, subs, payments, domains, requests, usage }
 }
 
+// ── Seller's own Supabase (photos in their project's Storage, always 1 GB) ─────
+export type OwnSupabaseInput = { url: string; secretKey?: string; dbUrl?: string }
+
+export async function connectOwnSupabase(db: Db, id: string, input: OwnSupabaseInput, actorId: string) {
+  const [s] = await db.query<any>('select * from stores where id = $1', [id])
+  if (!s) throw new ApiError(404, 'Store not found')
+  const url = cleanProjectUrl(input.url)
+  if (!url) throw new ApiError(400, 'Use the project URL, like https://abcd.supabase.co', 'bad_url', { url: 'Like https://abcd.supabase.co' })
+  const before = openOwnSupabase(s.own_supabase_enc)
+  // Re-saving without typing the secret again keeps the saved one (same project only).
+  const secretKey = input.secretKey?.trim() || (before?.url === url ? before.secretKey : '')
+  if (!secretKey) throw new ApiError(400, 'Enter the secret key', 'no_key', { secretKey: 'Required' })
+  const dbUrl = input.dbUrl?.trim() || (before?.url === url ? before.dbUrl : undefined)
+  if (dbUrl && !/^postgres(ql)?:\/\//.test(dbUrl)) throw new ApiError(400, 'The database URL starts with postgresql://', 'bad_db', { dbUrl: 'Starts with postgresql://' })
+  const cfg = { url, secretKey, dbUrl }
+  const check = await testOwnSupabase(cfg)
+  const used = await storageUsage(db, s)
+  if (used.usedBytes > SELLER_QUOTA_BYTES) throw new ApiError(409, 'This store already uses more than 1 GB of photos. Remove some first.')
+  await db.tx(async (q) => {
+    await q.query(`update stores set own_supabase_enc = $2, storage_mode = 'own_supabase', storage_quota_bytes = $3, own_supabase_checked_at = now() where id = $1`,
+      [id, sealOwnSupabase(cfg), SELLER_QUOTA_BYTES])
+    await audit(q, { actorType: 'master', actorId, storeId: id, action: 'store.own_supabase_connect', targetType: 'store', targetId: id,
+      before: { storage_mode: s.storage_mode }, after: { url, bucket: check.bucket, database: check.database } })
+  })
+  forgetOwnSupabase(id)
+  return check
+}
+
+/** Back to platform storage. Photos already in the seller's project stay there and keep showing. */
+export async function disconnectOwnSupabase(db: Db, id: string, actorId: string) {
+  await db.tx(async (q) => {
+    const [s] = await q.query<any>('select storage_mode from stores where id = $1 for update', [id])
+    if (!s) throw new ApiError(404, 'Store not found')
+    await q.query(`update stores set storage_mode = 'supabase', storage_quota_bytes = $2 where id = $1`, [id, SELLER_QUOTA_BYTES])
+    await audit(q, { actorType: 'master', actorId, storeId: id, action: 'store.own_supabase_disconnect', targetType: 'store', targetId: id, before: { storage_mode: s.storage_mode } })
+  })
+  forgetOwnSupabase(id)
+}
+
 export async function updateStoreSettings(db: Db, id: string, o: { storageMode?: 'supabase' | 'r2'; storageQuotaGb?: number; extraProductSlots?: number; suspended?: boolean }, actorId: string) {
   await db.tx(async (q) => {
     const [s] = await q.query<any>('select * from stores where id = $1 for update', [id])
     if (!s) throw new ApiError(404, 'Store not found')
+    if (s.storage_mode === 'own_supabase' && o.storageMode === undefined && o.storageQuotaGb !== undefined && Math.round(o.storageQuotaGb * 1024 ** 3) !== SELLER_QUOTA_BYTES) {
+      throw new ApiError(400, 'A store on the seller’s own Supabase always has 1 GB')
+    }
     if (o.storageQuotaGb !== undefined) {
       const bytes = Math.round(o.storageQuotaGb * 1024 ** 3)
       const u = await storageUsage(q, s)

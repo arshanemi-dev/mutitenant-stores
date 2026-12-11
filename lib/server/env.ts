@@ -51,6 +51,10 @@ const schema = z.object({
   FILES_ON_R2: z.enum(['true', 'false']).default(process.env.VERCEL ? 'true' : 'false'),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional(),
+  /** Sellers' own domains: with these, a custom domain is added to the Vercel project by itself. */
+  VERCEL_API_TOKEN: z.string().optional(),
+  VERCEL_PROJECT_ID: z.string().optional(),
+  VERCEL_TEAM_ID: z.string().optional(),
 })
 
 function load() {

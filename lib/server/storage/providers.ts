@@ -5,6 +5,7 @@ import type { S3Client } from '@aws-sdk/client-s3'
 import { ApiError } from '../api'
 import { env } from '../env'
 import type { StoreRow } from '../repos/stores'
+import { ownSupabaseFor, sellerDelete, sellerGet, sellerPublicUrl, sellerPut, sellerSignUpload, SELLER_BUCKET } from './sellerSupabase'
 
 // Where a file lives (plans/12-storage-and-quotas.md). Each storage_objects row records its
 // provider, so a file is always read and deleted where it was written, even after the master
@@ -12,18 +13,21 @@ import type { StoreRow } from '../repos/stores'
 //
 //   local  → disk under STORAGE_DIR (own storage, 1 GB limit)   served at /media/{key}
 //   r2     → Cloudflare R2 bucket R2_BUCKET (paid storage)       served at R2_PUBLIC_URL/{key} or /media/r2/{key}
+//   supabase → the SELLER'S OWN Supabase Storage (bucket store-media, always 1 GB), served from that project's
+//              public URL. Keys start with the store id ({storeId}/images|logo|raw/…), which finds the project keys.
 //
 // R2 keys always start with the store owner's user id:
 //   {adminUserId}/{storeId}/images/{imageId}-{width}.webp
 //   {adminUserId}/{storeId}/logo/{id}-512.webp
 
-export type Provider = 'local' | 'r2'
+export type Provider = 'local' | 'r2' | 'supabase'
 export type StoredFile = { provider: Provider; key: string }
 
 export const r2Configured = () => Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET)
 
 /** The provider for NEW files of this store, from the master admin's storage setting. */
 export function providerForStore(store: Pick<StoreRow, 'storage_mode'>): Provider {
+  if (store.storage_mode === 'own_supabase') return 'supabase'
   // On a host with no lasting disk (Vercel) every store keeps its photos in R2; the store's storage
   // setting then only decides its space limit (own = 1 GB, paid = what the master sets).
   if (store.storage_mode !== 'r2' && env.FILES_ON_R2 !== 'true') return 'local'
@@ -32,26 +36,41 @@ export function providerForStore(store: Pick<StoreRow, 'storage_mode'>): Provide
 }
 
 export function imageKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin_id'>, imageId: string, width: number) {
+  if (provider === 'supabase') return `${store.id}/images/${imageId}-${width}.webp`
   return provider === 'r2' ? `${store.admin_id}/${store.id}/images/${imageId}-${width}.webp` : `p/${store.id}/${imageId}-${width}.webp`
 }
 
 export function logoKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin_id'>, id: string) {
+  if (provider === 'supabase') return `${store.id}/logo/${id}-512.webp`
   return provider === 'r2' ? `${store.admin_id}/${store.id}/logo/${id}-512.webp` : `l/${store.id}/${id}-512.webp`
 }
 
 /** Only keys this app makes are ever served or read back. */
 export const LOCAL_KEY = /^(p|l)\/[0-9a-f-]{36}\/[0-9a-f-]{36}-\d{3,4}\.webp$/
 export const R2_KEY = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(images|logo)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+export const SUPABASE_KEY = /^[0-9a-f-]{36}\/(images|logo)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+/** Where the browser puts the original upload before it is processed. */
+export const rawKey = (provider: Provider, storeId: string, id: string) => (provider === 'supabase' ? `${storeId}/raw/${id}` : `raw/${storeId}/${id}`)
+const storeOf = (key: string) => key.split('/')[0]
+const SELLER_PUBLIC = new RegExp(`^https://[a-z0-9-]+\\.supabase\\.(?:co|in)/storage/v1/object/public/${SELLER_BUCKET}/(.+)$`)
 
 const publicBase = () => (env.R2_PUBLIC_URL ? env.R2_PUBLIC_URL.replace(/\/+$/, '') : '')
 
-export function mediaUrl(provider: Provider, key: string) {
+/** The public address of a stored photo (async: a seller's Supabase needs its project URL). */
+export async function fileUrl(f: StoredFile): Promise<string> {
+  if (f.provider === 'supabase') return sellerPublicUrl(await ownSupabaseFor(storeOf(f.key)), f.key)
+  return mediaUrl(f.provider, f.key)
+}
+
+export function mediaUrl(provider: Exclude<Provider, 'supabase'>, key: string) {
   if (provider === 'local') return `/media/${key}`
   return publicBase() ? `${publicBase()}/${key}` : `/media/r2/${key}`
 }
 
 /** The reverse of mediaUrl, for reading a saved URL (e.g. the logo for the bill PDF). */
 export function fileFromUrl(url: string): StoredFile | null {
+  const seller = SELLER_PUBLIC.exec(url)
+  if (seller) { const key = decodeURIComponent(seller[1]); return SUPABASE_KEY.test(key) ? { provider: 'supabase', key } : null }
   if (url.startsWith('/media/r2/')) { const key = url.slice('/media/r2/'.length); return R2_KEY.test(key) ? { provider: 'r2', key } : null }
   if (publicBase() && url.startsWith(`${publicBase()}/`)) { const key = url.slice(publicBase().length + 1); return R2_KEY.test(key) ? { provider: 'r2', key } : null }
   if (url.startsWith('/media/')) { const key = url.slice('/media/'.length); return LOCAL_KEY.test(key) ? { provider: 'local', key } : null }
@@ -87,7 +106,8 @@ function r2(): Promise<S3Client> {
 
 // ── the three operations ─────────────────────────────────────────────────────
 /** A short-lived link the browser uses to upload one file straight to R2 (skips Vercel's 4.5 MB request limit). */
-export async function presignUpload(key: string, contentType: string, seconds = 900) {
+export async function presignUpload(key: string, contentType: string, seconds = 900, provider: Provider = 'r2') {
+  if (provider === 'supabase') return sellerSignUpload(await ownSupabaseFor(storeOf(key)), key)
   const [{ PutObjectCommand }, { getSignedUrl }] = await Promise.all([import('@aws-sdk/client-s3'), import('@aws-sdk/s3-request-presigner')])
   return getSignedUrl(await r2(), new PutObjectCommand({ Bucket: env.R2_BUCKET, Key: key, ContentType: contentType }), { expiresIn: seconds, signableHeaders: new Set(['content-type']) })
 }
@@ -99,6 +119,7 @@ export async function putFile(f: StoredFile, bytes: Buffer | Uint8Array, content
     await writeFile(file, bytes)
     return
   }
+  if (f.provider === 'supabase') return sellerPut(await ownSupabaseFor(storeOf(f.key)), f.key, bytes, contentType)
   const { PutObjectCommand } = await import('@aws-sdk/client-s3')
   await (await r2()).send(new PutObjectCommand({
     Bucket: env.R2_BUCKET, Key: f.key, Body: bytes, ContentType: contentType,
@@ -109,6 +130,7 @@ export async function putFile(f: StoredFile, bytes: Buffer | Uint8Array, content
 
 export async function getFile(f: StoredFile): Promise<Buffer> {
   if (f.provider === 'local') return readFile(fileFor(f.key))
+  if (f.provider === 'supabase') return sellerGet(await ownSupabaseFor(storeOf(f.key)), f.key)
   const { GetObjectCommand } = await import('@aws-sdk/client-s3')
   const res = await (await r2()).send(new GetObjectCommand({ Bucket: env.R2_BUCKET, Key: f.key }))
   if (!res.Body) throw new Error('Empty file')
@@ -117,6 +139,7 @@ export async function getFile(f: StoredFile): Promise<Buffer> {
 
 export async function deleteFile(f: StoredFile) {
   if (f.provider === 'local') return rm(fileFor(f.key), { force: true })
+  if (f.provider === 'supabase') return sellerDelete(await ownSupabaseFor(storeOf(f.key)), [f.key])
   const { DeleteObjectCommand } = await import('@aws-sdk/client-s3')
   await (await r2()).send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET, Key: f.key }))
 }
@@ -126,4 +149,4 @@ export const deleteFiles = (files: StoredFile[]) => Promise.all(files.map((f) =>
 
 /** Rows from storage_objects → files. */
 export const asFiles = (rows: Array<{ provider: string; object_key: string }>): StoredFile[] =>
-  rows.filter((r) => r.provider === 'local' || r.provider === 'r2').map((r) => ({ provider: r.provider as Provider, key: r.object_key }))
+  rows.filter((r) => r.provider === 'local' || r.provider === 'r2' || r.provider === 'supabase').map((r) => ({ provider: r.provider as Provider, key: r.object_key }))

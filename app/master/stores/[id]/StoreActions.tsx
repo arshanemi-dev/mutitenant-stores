@@ -104,18 +104,20 @@ export function PaymentActions({ storeId, subs }: { storeId: string; subs: Array
   )
 }
 
-export function StorageSettings({ storeId, mode, quotaGb, extra, suspended, r2Ready, r2Folder }: { storeId: string; mode: 'supabase' | 'r2'; quotaGb: number; extra: number; suspended: boolean; r2Ready: boolean; r2Folder: string }) {
+export function StorageSettings({ storeId, mode: savedMode, quotaGb, extra, suspended, r2Ready, r2Folder }: { storeId: string; mode: 'supabase' | 'r2' | 'own_supabase'; quotaGb: number; extra: number; suspended: boolean; r2Ready: boolean; r2Folder: string }) {
+  const ownSupabase = savedMode === 'own_supabase'
+  const mode = ownSupabase ? 'supabase' : savedMode
   const { busy, run } = useAction(storeId)
   const [m, setM] = useState(mode)
   const [q, setQ] = useState(String(Math.round(quotaGb * 100) / 100))
   const [x, setX] = useState(String(extra))
   return (
     <div className="space-y-4">
-      <Select label="Storage" value={m} onChange={(e) => { const v = e.target.value as typeof m; setM(v); if (v === 'supabase') setQ('1') }}>
+      {ownSupabase ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">Photos are in the <b>seller’s own Supabase</b> (1 GB). Change it in the box below.</p> : <Select label="Storage" value={m} onChange={(e) => { const v = e.target.value as typeof m; setM(v); if (v === 'supabase') setQ('1') }}>
         <option value="supabase">Own storage (1 GB hard limit)</option>
         <option value="r2" disabled={!r2Ready && mode !== 'r2'}>Platform Cloudflare R2 (paid){r2Ready ? '' : ' — not set up on the server'}</option>
-      </Select>
-      {m === 'r2' && (
+      </Select>}
+      {!ownSupabase && m === 'r2' && (
         <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
           New photos and the logo go to <span className="break-all font-mono text-zinc-800">{r2Folder}</span>
           {m !== mode && <><br />Photos already saved stay where they are.</>}
@@ -123,10 +125,10 @@ export function StorageSettings({ storeId, mode, quotaGb, extra, suspended, r2Re
         </p>
       )}
       <div className="grid grid-cols-2 gap-3">
-        <Input label="Limit" type="number" min={0.1} step={0.5} value={q} onChange={(e) => setQ(e.target.value)} suffix="GB" disabled={m === 'supabase'} />
+        <Input label="Limit" type="number" min={0.1} step={0.5} value={q} onChange={(e) => setQ(e.target.value)} suffix="GB" disabled={m === 'supabase' || ownSupabase} />
         <Input label="Extra products" type="number" min={0} value={x} onChange={(e) => setX(e.target.value)} hint="On top of the plan" />
       </div>
-      <Button full variant="outline" loading={busy} onClick={() => run({ action: 'settings', storageMode: m, storageQuotaGb: Number(q), extraProductSlots: Number(x) }, 'Store settings saved')}>Save</Button>
+      <Button full variant="outline" loading={busy} onClick={() => run(ownSupabase ? { action: 'settings', extraProductSlots: Number(x) } : { action: 'settings', storageMode: m, storageQuotaGb: Number(q), extraProductSlots: Number(x) }, 'Store settings saved')}>Save</Button>
       <div className="border-t border-zinc-100 pt-4">
         <Switch checked={suspended} onChange={(v) => run({ action: 'settings', suspended: v }, v ? 'Store suspended' : 'Store un-suspended')} label="Suspend store" description="Closes the storefront at once, whatever the plan." />
       </div>

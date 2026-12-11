@@ -14,6 +14,8 @@ const isDev = process.env.NODE_ENV !== 'production'
 // Photos of Cloudflare R2 stores may come straight from the bucket's public address.
 // Photo uploads go from the browser straight to the R2 bucket.
 const R2_UPLOAD = process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : ''
+// Stores connected to the seller's own Supabase: photos load from, and uploads go to, *.supabase.co.
+const SELLER_SUPABASE = 'https://*.supabase.co'
 const R2_ORIGIN = (() => { try { return process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).origin : '' } catch { return '' } })()
 
 function csp(nonce: string) {
@@ -21,10 +23,10 @@ function csp(nonce: string) {
     `default-src 'self'`,
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? ` 'unsafe-eval'` : ''}`,
     `style-src 'self' 'unsafe-inline'`,
-    `img-src 'self' blob: data:${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
+    `img-src 'self' blob: data: ${SELLER_SUPABASE}${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
     `media-src 'self'${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
     `font-src 'self'`,
-    `connect-src 'self'${R2_UPLOAD ? ` ${R2_UPLOAD}` : ''}${isDev ? ' ws: wss:' : ''}`,
+    `connect-src 'self' ${SELLER_SUPABASE}${R2_UPLOAD ? ` ${R2_UPLOAD}` : ''}${isDev ? ' ws: wss:' : ''}`,
     `object-src 'none'`,
     `base-uri 'self'`,
     `form-action 'self'`,

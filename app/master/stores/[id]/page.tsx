@@ -17,6 +17,10 @@ import { Badge, StatusBadge } from '@/components/ui/Badge'
 import { Table, Td, Th, Tr } from '@/components/ui/Table'
 import { Meter, formatBytes } from '@/components/ui/Meter'
 import { PaymentActions, RequestActions, StorageSettings, SubscriptionActions } from './StoreActions'
+import { Domains } from './Domains'
+import { OwnSupabase } from './OwnSupabase'
+import { openOwnSupabase } from '@/lib/server/storage/sellerSupabase'
+import { vercelConfigured } from '@/lib/server/domains'
 
 export default async function StoreDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -25,6 +29,7 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
   if (!d) notFound()
   const [plans, usage, [admin]] = await Promise.all([listPlans(db), planUsage(db, id), db.query<any>('select u.id, u.name, p.company_name from platform_users u join admin_profiles p on p.user_id = u.id where u.id = $1', [d.store.admin_id])])
   const s = d.store
+  const own = openOwnSupabase(s.own_supabase_enc)
   const look = await getStoreSettings(db, s)
   const sub = usage.sub
   const host = d.domains.find((x: any) => x.is_primary)?.host
@@ -75,7 +80,7 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
         <Card>
           <CardHeader title="Storage & limits" />
           <CardBody className="space-y-5">
-            <Meter value={d.usage.usedBytes} max={d.usage.quotaBytes} label={s.storage_mode === 'r2' ? 'Platform R2' : 'Own storage'} detail={`${formatBytes(d.usage.usedBytes)} of ${formatBytes(d.usage.quotaBytes)}`} />
+            <Meter value={d.usage.usedBytes} max={d.usage.quotaBytes} label={s.storage_mode === 'r2' ? 'Platform R2' : s.storage_mode === 'own_supabase' ? 'Seller’s Supabase' : 'Own storage'} detail={`${formatBytes(d.usage.usedBytes)} of ${formatBytes(d.usage.quotaBytes)}`} />
             <StorageSettings storeId={id} mode={s.storage_mode} quotaGb={Number(s.storage_quota_bytes) / 1024 ** 3} extra={s.extra_product_slots} suspended={s.status === 'suspended'}
               r2Ready={r2Configured()} r2Folder={`${env.R2_BUCKET ?? 'bucket'}/${s.admin_id}/${s.id}/`} />
           </CardBody>
@@ -116,15 +121,15 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
 
       <div className="mt-6 grid gap-6 xl:grid-cols-2">
         <Card>
-          <CardHeader title="Domains" description="Custom domains (Vercel) come in a later phase." />
-          <ul className="divide-y divide-zinc-100">
-            {d.domains.map((x: any) => (
-              <li key={x.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
-                <span className="inline-flex items-center gap-2"><Globe className="size-4 text-zinc-400" /> {x.host}</span>
-                <span className="flex gap-2">{x.is_primary && <Badge tone="indigo">Primary</Badge>}<StatusBadge status={x.status} /></span>
-              </li>
-            ))}
-          </ul>
+          <CardHeader title="Domains" description="The seller’s own domain can open this store too, e.g. shop.sellerbrand.com." />
+          <Domains storeId={id} vercelAuto={vercelConfigured()} domains={d.domains.map((x: any) => ({
+            id: x.id, host: x.host, kind: x.kind, status: x.status, isPrimary: x.is_primary, records: x.verification?.records ?? [],
+            mode: x.verification?.mode ?? null, lastError: x.last_error, lastChecked: x.last_checked_at ? new Date(x.last_checked_at).toISOString() : null,
+          }))} />
+        </Card>
+        <Card>
+          <CardHeader title="Seller’s own Supabase" description="Optional. The seller’s own project keeps this store’s photos (always max 1 GB)." />
+          <OwnSupabase storeId={id} connected={s.storage_mode === 'own_supabase'} savedUrl={own?.url ?? null} hasDb={!!own?.dbUrl} checkedAt={s.own_supabase_checked_at ? new Date(s.own_supabase_checked_at).toISOString() : null} />
         </Card>
         <Card>
           <CardHeader title="Requests from the admin" />

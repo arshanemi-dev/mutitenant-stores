@@ -9,7 +9,7 @@ import { defaultPrefix } from '@/lib/shared/billNumber'
 export type StoreStatus = 'draft' | 'active' | 'grace' | 'paused' | 'suspended'
 export type StoreRow = {
   id: string; admin_id: string; name: string; slug: string; status: StoreStatus
-  storage_mode: 'supabase' | 'r2'; storage_quota_bytes: number; extra_product_slots: number
+  storage_mode: 'supabase' | 'r2' | 'own_supabase'; storage_quota_bytes: number; extra_product_slots: number
   pause_reason: string | null; created_at: Date
 }
 

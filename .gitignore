@@ -49,3 +49,7 @@ next-env.d.ts
 
 # local dev database + uploads
 /.data
+/blousekart_data/*
+
+# Raw product photos / sheets for imports (large; never commit)
+/blousekart_data/
