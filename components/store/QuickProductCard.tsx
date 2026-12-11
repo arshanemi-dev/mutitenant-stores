@@ -13,7 +13,7 @@ const WORDS = 20
 
 /**
  * Theme 2 ("quick order") — a whole product in one card, no product page:
- * photos → colours → sizes with prices → price → title → short description (More details) → Add to cart → − qty +.
+ * photos → title (1 line) → description (1 line, More details) → colour → price → sizes → Add to cart → − qty +.
  */
 export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote: string }) {
   const cart = useCart()
@@ -79,7 +79,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
         {photos.length ? (
           <div ref={strip} className="flex size-full snap-x snap-mandatory overflow-x-auto no-scrollbar" onScroll={(e) => setShot(Math.round(e.currentTarget.scrollLeft / Math.max(1, e.currentTarget.clientWidth)))}>
             {photos.map((img, i) => (
-              <img key={img.id} src={img.variants['1000'] ?? img.variants['400']} alt={img.alt ?? p.title} loading={i ? 'lazy' : undefined} className="size-full shrink-0 snap-center object-cover" draggable={false} />
+              <img key={img.id} src={img.variants['1000'] ?? img.variants['400']} alt={img.alt ?? p.title} loading={i ? 'lazy' : undefined} className="size-full shrink-0 snap-center object-cover object-top" draggable={false} />
             ))}
           </div>
         ) : <span className="grid size-full place-items-center text-st-muted"><ImageOff className="size-7" /></span>}
@@ -97,8 +97,28 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
       </div>
 
       <div className="flex flex-1 flex-col gap-4 p-4 sm:p-5">
-        {/* 2. Every option level, with prices on the last one */}
+        {/* Title and description: one line each, More details opens the rest */}
+        <div>
+          <h3 className="truncate text-base font-semibold leading-snug sm:text-lg" title={p.title}>{p.title}</h3>
+          {!more && short && <p className="mt-1 truncate text-sm text-st-muted">{short}</p>}
+          {more && (
+            <div className="mt-2 animate-fade-in space-y-3">
+              {p.descriptionHtml && <div className="prose-desc text-sm leading-relaxed text-st-muted" dangerouslySetInnerHTML={{ __html: p.descriptionHtml }} />}
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-st border border-st-border bg-st-border text-xs">
+                {[['SKU', leaf?.sku ?? p.sku], ['HSN', p.hsn ?? '—'], ['GST', `${p.gstRate}%`], ['Min. order', `${p.minOrderQty} ${p.unit}`]].map(([k, v]) => (
+                  <div key={k} className="bg-st-card px-3 py-2"><dt className="text-st-muted">{k}</dt><dd className="mt-0.5 font-medium">{v}</dd></div>
+                ))}
+              </dl>
+            </div>
+          )}
+          <button type="button" onClick={() => setMore((m) => !m)} className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-st-primary hover:underline" aria-expanded={more}>
+            {more ? 'Less' : 'More details'} <ChevronDown className={cn('size-4 transition', more && 'rotate-180')} />
+          </button>
+        </div>
+
+        {/* Option levels: colour above the price, sizes (last level) right below it */}
         {p.levels.map((lvl, d) => {
+          if (d === p.levels.length - 1 && p.levels.length > 1) return null
           const opts = children.get(d === 0 ? null : path[d - 1]) ?? []
           if (!opts.length) return null
           const selected = byId.get(path[d])
@@ -135,7 +155,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           )
         })}
 
-        {/* 3. Price */}
+        {/* Price (changes with the size picked) */}
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="text-2xl font-bold tabular-nums">{formatINR(price)}</span>
           {priceNote && <span className="text-xs text-st-muted">{priceNote}</span>}
@@ -143,24 +163,42 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           {stock !== null && <span className={cn('ml-auto text-xs font-medium', out ? 'text-rose-600' : stock <= 5 ? 'text-amber-600' : 'text-emerald-600')}>{out ? 'Out of stock' : stock <= 5 ? `Only ${stock} left` : 'In stock'}</span>}
         </div>
 
-        {/* 4. Title and description (20 words, More details) */}
-        <div>
-          <h3 className="text-base font-semibold leading-snug sm:text-lg">{p.title}</h3>
-          {!more && short && <p className="mt-1.5 text-sm leading-relaxed text-st-muted">{short}</p>}
-          {more && (
-            <div className="mt-2 animate-fade-in space-y-3">
-              {p.descriptionHtml && <div className="prose-desc text-sm leading-relaxed text-st-muted" dangerouslySetInnerHTML={{ __html: p.descriptionHtml }} />}
-              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-st border border-st-border bg-st-border text-xs">
-                {[['SKU', leaf?.sku ?? p.sku], ['HSN', p.hsn ?? '—'], ['GST', `${p.gstRate}%`], ['Min. order', `${p.minOrderQty} ${p.unit}`]].map(([k, v]) => (
-                  <div key={k} className="bg-st-card px-3 py-2"><dt className="text-st-muted">{k}</dt><dd className="mt-0.5 font-medium">{v}</dd></div>
-                ))}
-              </dl>
+        {/* Sizes: just the size; picking one changes the price above */}
+        {p.levels.map((lvl, d) => {
+          if (p.levels.length < 2 || d !== p.levels.length - 1) return null
+          const opts = children.get(d === 0 ? null : path[d - 1]) ?? []
+          if (!opts.length) return null
+          const selected = byId.get(path[d])
+          const isLast = d === p.levels.length - 1
+          return (
+            <div key={d}>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={lvl.name}>
+                {opts.map((o) => {
+                  const on = path[d] === o.id
+                  const none = !hasStock(o.id)
+                  const qtyHere = isLast ? cart.qtyOf(p.id, o.id) : 0
+                  if (lvl.kind === 'color' && o.colorHex) return (
+                    <button key={o.id} type="button" role="radio" aria-checked={on} title={o.value} aria-label={`${o.value}${none ? ' (out of stock)' : ''}`} onClick={() => choose(d, o.id)}
+                      className={cn('relative grid size-10 place-items-center rounded-full border-2 transition', on ? 'border-st-primary' : 'border-transparent hover:border-st-border')}>
+                      <span className={cn('size-7 rounded-full ring-1 ring-black/10', none && 'opacity-40')} style={{ background: o.colorHex }} />
+                      {on && <Check className="absolute size-3.5 text-white mix-blend-difference" strokeWidth={3} />}
+                      {none && <span className="absolute h-0.5 w-8 rotate-45 rounded bg-st-muted" />}
+                    </button>
+                  )
+                  return (
+                    <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => choose(d, o.id)} disabled={isLast && none}
+                      className={cn('relative min-w-[3.5rem] rounded-st border px-3 py-1.5 text-center text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40',
+                        on ? 'border-st-primary bg-st-primary text-st-on-primary' : 'border-st-border bg-st-bg hover:border-st-text')}>
+                      <span className={cn(isLast && none && 'line-through')}>{o.value}</span>
+                      {qtyHere > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-5 place-items-center rounded-full bg-st-accent px-1 text-[10px] font-bold leading-5 text-st-on-accent">{qtyHere}</span>}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-          )}
-          <button type="button" onClick={() => setMore((m) => !m)} className="mt-1.5 inline-flex items-center gap-1 text-sm font-medium text-st-primary hover:underline" aria-expanded={more}>
-            {more ? 'Less' : 'More details'} <ChevronDown className={cn('size-4 transition', more && 'rotate-180')} />
-          </button>
-        </div>
+          )
+        })}
 
         {/* 5. Add to cart → − qty + */}
         <div className="mt-auto">

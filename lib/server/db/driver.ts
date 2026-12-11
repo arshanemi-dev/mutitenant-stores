@@ -56,6 +56,12 @@ export async function openPostgres(url: string): Promise<Db> {
     ...(local || u.searchParams.has('sslmode') ? {} : { ssl: 'require' as const }),
     max: 10,
     prepare: false, // Supabase transaction pooler does not keep prepared statements
+    // Serverless (Vercel): a connection left idle is silently dropped by the network/pooler, and the
+    // next page that reuses it hangs until TCP gives up. Close idle connections early, retire old
+    // ones, and fail a bad connect fast so a fresh one is opened instead.
+    idle_timeout: 20,
+    max_lifetime: 60 * 5,
+    connect_timeout: 10,
     types: {
       num: { to: 0, from: [INT8, NUMERIC], serialize: (x: unknown) => String(x), parse: (x: string) => Number(x) },
       day: { to: 0, from: [DATE], serialize: (x: unknown) => String(x), parse: (x: string) => x },
