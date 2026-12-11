@@ -4,7 +4,8 @@
 |---|---|
 | `app.blousekart.com` | Login, master panel, store admin panels |
 | `{slug}.blousekart.com` | Each store (for example `rani.blousekart.com`) |
-| `blousekart.com`, `www.blousekart.com` | Sent on to `app.blousekart.com` |
+| `blousekart.com`, `www.blousekart.com` | Sent on to `app.blousekart.com` (Shopify is closed) |
+| `your-project.vercel.app` | Login and panels too, so you can start before the domain is ready |
 
 The settings are in **`.env.vercel.local`** (git-ignored, never commit it). It already holds fresh production secrets, your R2 keys and your MSG91 keys.
 
@@ -38,20 +39,48 @@ This folder is its own git repository (`arshanemi-dev/mutitenant-stores`). Push 
 - The server region is **Mumbai (`bom1`)**, close to an India Supabase project. If your Supabase region is not Mumbai, change `bom1` to the region nearest to it.
 - An **hourly job** at `/api/cron/run` runs the plan clock, message retries and upload cleanup. Vercel sends `CRON_SECRET` with each call. Hobby plans allow this.
 
-## 4. Domain: blousekart.com
+## 4. Check that it works, then add the domain
 
-Store addresses like `anything.blousekart.com` need a **wildcard** domain. A wildcard on Vercel works best when **Vercel runs your DNS**.
+**First open `https://<your-project>.vercel.app/api/health`.** It says in plain words what is wrong, if anything:
 
-1. Vercel → Project → **Settings → Domains**. Add these one by one:
-   - `app.blousekart.com`
-   - `*.blousekart.com`
-   - `blousekart.com`
-   - `www.blousekart.com`
-2. Vercel shows two nameservers (`ns1.vercel-dns.com`, `ns2.vercel-dns.com`).
-3. Go to where you bought blousekart.com (Hostinger / GoDaddy / …). Find **Nameservers → Custom** and enter the two Vercel nameservers.
-4. Wait. This usually takes 10 minutes to a few hours. All four domains turn green and HTTPS turns on by itself.
+| It says | Fix |
+|---|---|
+| `"ok": true` | All good. Open `https://<your-project>.vercel.app/login` |
+| `settings` … names a setting | That setting is missing or too short in Vercel → fix it → Redeploy |
+| `database` … "tenant/user … not found" | Copy the Transaction pooler URI again from Supabase → Connect |
+| `database` … "password authentication failed" | Wrong password inside `DATABASE_URL` |
+| `database` … "Tables are missing" | Run `01_schema.sql` in the Supabase SQL editor |
+| `masterAdmin` … "No master admin yet" | Fill in and run `02_start_data.sql` |
 
-> **If you already use email on blousekart.com** (MX records), add the same MX and TXT records in **Vercel → Domains → blousekart.com → DNS Records** *before* you change the nameservers. Otherwise your email stops.
+After any change in Vercel settings: **Deployments → ⋯ → Redeploy**.
+
+### Domain: move all of blousekart.com to Vercel (Shopify closed)
+
+**A. Free the domain from Shopify**
+1. Shopify admin → **Settings → Domains** → open `blousekart.com` → **Remove**. Do the same for `www.blousekart.com`.
+2. Then close the shop: **Settings → Plan → Deactivate store**. Download anything you want to keep first (products CSV, orders, customers).
+
+The domain itself is registered at **GoDaddy**, so it stays yours after Shopify is closed.
+
+**B. Add the domains in Vercel**
+
+Vercel → Project → **Settings → Domains → Add**, one by one:
+- `blousekart.com`
+- `www.blousekart.com`
+- `app.blousekart.com`
+- `*.blousekart.com`
+
+**C. Point GoDaddy at Vercel**
+
+Store addresses like `rani.blousekart.com` use a wildcard (`*`), and a wildcard works best when Vercel runs the DNS.
+
+1. GoDaddy → **My Products → blousekart.com → DNS → Nameservers → Change → "I'll use my own nameservers"**.
+2. Enter `ns1.vercel-dns.com` and `ns2.vercel-dns.com`, then save.
+3. Wait 10 minutes to a few hours. All four domains turn green in Vercel and HTTPS starts by itself.
+
+Then `blousekart.com` opens `app.blousekart.com` (the login page), and each store opens at `{slug}.blousekart.com`.
+
+> If you add email on blousekart.com later (for `SMTP_…`), add its MX/TXT records in **Vercel → Domains → blousekart.com → DNS Records**, not in GoDaddy: after this change, Vercel runs the DNS.
 
 ## 5. Let browsers upload photos to R2 (CORS): one time
 
@@ -94,7 +123,7 @@ Even with no email set up, the master panel shows every **invite link** with a *
 
 ## 8. Quick checks after going live
 
-- [ ] `https://blousekart.com` goes to `https://app.blousekart.com`
+- [ ] `/api/health` shows `"ok": true`, and `https://blousekart.com` opens `https://app.blousekart.com/login`
 - [ ] Master login works (OTP arrives on WhatsApp)
 - [ ] A product photo uploads and shows on the store
 - [ ] On a store: add to cart, then Share; the OTP arrives and the order appears in the admin panel

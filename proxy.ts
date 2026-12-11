@@ -47,8 +47,9 @@ export function proxy(req: NextRequest) {
   }
   const notFound = () => new NextResponse('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } })
 
-  // Panels
-  if (host === APP_HOST) {
+  // Panels. The deployment's own *.vercel.app address also opens the panels, so the app can be
+  // used (and the first login done) before the real domain is pointed at Vercel.
+  if (host === APP_HOST || (!isDev && host.endsWith('.vercel.app'))) {
     if (pathname === '/s' || pathname.startsWith('/s/')) return notFound()
     return done(NextResponse.next({ request: { headers } }))
   }
@@ -60,7 +61,7 @@ export function proxy(req: NextRequest) {
   }
   // Vercel runs the hourly job on the deployment's own *.vercel.app address, not APP_HOST. The route
   // itself refuses any call without CRON_SECRET.
-  if (pathname.startsWith('/api/cron/')) return done(NextResponse.next({ request: { headers } }))
+  if (pathname.startsWith('/api/cron/') || pathname === '/api/health') return done(NextResponse.next({ request: { headers } }))
   // A store host
   if (pathname.startsWith('/_next/') || pathname.startsWith('/media/') || pathname.startsWith('/api/store/') || pathname === '/favicon.ico') {
     return done(NextResponse.next({ request: { headers } }))
