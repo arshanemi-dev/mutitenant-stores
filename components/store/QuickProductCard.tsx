@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, Minus, Plus, ShoppingBag } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, ImageOff, Minus, Plus, ShoppingBag } from 'lucide-react'
 import { cn } from '@/lib/shared/cn'
 import { formatINR } from '@/lib/shared/money'
 import { effectivePrice, indexNodes, isActivePath, leafNodes, nodePath, priceRange, type TreeNode } from '@/lib/shared/priceTree'
@@ -96,24 +96,26 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
         )}
       </div>
 
-      <div className="flex flex-1 flex-col gap-4 p-4 sm:p-5">
-        {/* Title and description: one line each, More details opens the rest */}
+      <div className="flex flex-1 flex-col gap-2.5 p-3 sm:p-4">
+        {/* Title (1 line), description (1 line) with "More details" at its end */}
         <div>
           <h3 className="truncate text-base font-semibold leading-snug sm:text-lg" title={p.title}>{p.title}</h3>
-          {!more && short && <p className="mt-1 truncate text-sm text-st-muted">{short}</p>}
-          {more && (
-            <div className="mt-2 animate-fade-in space-y-3">
+          {!more ? (
+            <p className="mt-0.5 flex items-baseline gap-1 text-sm text-st-muted">
+              {short && <span className="min-w-0 truncate">{short}</span>}
+              <button type="button" onClick={() => setMore(true)} className="shrink-0 font-medium text-st-primary hover:underline" aria-expanded={false}>More details</button>
+            </p>
+          ) : (
+            <div className="mt-1 animate-fade-in space-y-2">
               {p.descriptionHtml && <div className="prose-desc text-sm leading-relaxed text-st-muted" dangerouslySetInnerHTML={{ __html: p.descriptionHtml }} />}
               <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-st border border-st-border bg-st-border text-xs">
                 {[['SKU', leaf?.sku ?? p.sku], ['HSN', p.hsn ?? '—'], ['GST', `${p.gstRate}%`], ['Min. order', `${p.minOrderQty} ${p.unit}`]].map(([k, v]) => (
-                  <div key={k} className="bg-st-card px-3 py-2"><dt className="text-st-muted">{k}</dt><dd className="mt-0.5 font-medium">{v}</dd></div>
+                  <div key={k} className="bg-st-card px-3 py-1.5"><dt className="text-st-muted">{k}</dt><dd className="font-medium">{v}</dd></div>
                 ))}
               </dl>
+              <button type="button" onClick={() => setMore(false)} className="text-sm font-medium text-st-primary hover:underline" aria-expanded>Less</button>
             </div>
           )}
-          <button type="button" onClick={() => setMore((m) => !m)} className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-st-primary hover:underline" aria-expanded={more}>
-            {more ? 'Less' : 'More details'} <ChevronDown className={cn('size-4 transition', more && 'rotate-180')} />
-          </button>
         </div>
 
         {/* One row: colours on the left, sizes on the right */}
@@ -126,7 +128,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           const isLast = d === p.levels.length - 1
           return (
             <div key={d} className="min-w-0 flex-1">
-              <p className="mb-2 truncate text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
+              <p className="mb-1 truncate text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
               <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={lvl.name}>
                 {opts.map((o) => {
                   const on = path[d] === o.id
@@ -165,7 +167,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           const isLast = d === p.levels.length - 1
           return (
             <div key={d} className="max-w-[55%] shrink-0 text-right">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-st-muted">{lvl.name}{selected ? <span className="ml-1.5 normal-case tracking-normal text-st-text">{selected.value}</span> : null}</p>
               <div className="flex flex-wrap justify-end gap-1.5" role="radiogroup" aria-label={lvl.name}>
                 {opts.map((o) => {
                   const on = path[d] === o.id
@@ -195,7 +197,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
         </div>
 
         {/* Bottom row: price on the left (changes with the size picked), Add to cart on the right */}
-        <div className="mt-auto flex items-center justify-between gap-3 border-t border-st-border pt-4">
+        <div className="mt-auto flex items-center justify-between gap-3 border-t border-st-border pt-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-1.5">
               <span className="text-xl font-bold tabular-nums sm:text-2xl">{formatINR(price, { decimals: false })}</span>
