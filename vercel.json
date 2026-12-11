@@ -1,3 +1,7 @@
 {
-  "crons": [{ "path": "/api/cron/run", "schedule": "0 * * * *" }]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
+  "schedules": {
+    "hourly-run": { "schedule": "0 * * * *", "path": "/api/cron/run", "requestMethod": "GET" }
+  }
 }

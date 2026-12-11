@@ -5,6 +5,7 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { ArrowLeftToLine, ArrowRightToLine, GripVertical, ImagePlus, MoreHorizontal, Trash2 } from 'lucide-react'
 import { api, errorText } from '@/lib/client/api'
+import { uploadPhoto } from '@/lib/client/upload'
 import { cn } from '@/lib/shared/cn'
 import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
@@ -41,10 +42,7 @@ export function ColorGallery({ storeSlug, productId, galleryId, images, onChange
       if (file.size > MAX_BYTES) { toast.error(`${file.name} is too big`, 'Each photo can be at most 30 MB.'); continue }
       setUploading((n) => n + 1)
       try {
-        const t = await api<{ uploadUrl: string }>(`/api/admin/${storeSlug}/uploads`, { body: { kind: 'product_image', productId, galleryId, bytes: file.size, contentType: file.type || 'image/jpeg' } })
-        const res = await fetch(t.uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error ?? 'Upload failed')
+        const data = await uploadPhoto<{ image: GalleryImage }>(storeSlug, file, { kind: 'product_image', productId, galleryId })
         current = [...current, data.image]
         onChange(current)
       } catch (e) {

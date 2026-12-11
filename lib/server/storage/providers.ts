@@ -24,7 +24,9 @@ export const r2Configured = () => Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY
 
 /** The provider for NEW files of this store, from the master admin's storage setting. */
 export function providerForStore(store: Pick<StoreRow, 'storage_mode'>): Provider {
-  if (store.storage_mode !== 'r2') return 'local'
+  // On a host with no lasting disk (Vercel) every store keeps its photos in R2; the store's storage
+  // setting then only decides its space limit (own = 1 GB, paid = what the master sets).
+  if (store.storage_mode !== 'r2' && env.FILES_ON_R2 !== 'true') return 'local'
   if (!r2Configured()) throw new ApiError(503, 'Cloud storage is not set up on the server yet. Please contact the platform team.', 'R2_NOT_CONFIGURED')
   return 'r2'
 }
@@ -76,6 +78,7 @@ function r2(): Promise<S3Client> {
     endpoint: env.R2_ENDPOINT || `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: env.R2_ACCESS_KEY_ID!, secretAccessKey: env.R2_SECRET_ACCESS_KEY! },
     // R2 doesn't accept every checksum type newer SDKs send by default.
+    forcePathStyle: true, // https://{account}.r2.cloudflarestorage.com/{bucket}/{key} — one origin for the browser upload rules
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
   }))
@@ -83,6 +86,12 @@ function r2(): Promise<S3Client> {
 }
 
 // ── the three operations ─────────────────────────────────────────────────────
+/** A short-lived link the browser uses to upload one file straight to R2 (skips Vercel's 4.5 MB request limit). */
+export async function presignUpload(key: string, contentType: string, seconds = 900) {
+  const [{ PutObjectCommand }, { getSignedUrl }] = await Promise.all([import('@aws-sdk/client-s3'), import('@aws-sdk/s3-request-presigner')])
+  return getSignedUrl(await r2(), new PutObjectCommand({ Bucket: env.R2_BUCKET, Key: key, ContentType: contentType }), { expiresIn: seconds, signableHeaders: new Set(['content-type']) })
+}
+
 export async function putFile(f: StoredFile, bytes: Buffer | Uint8Array, contentType = 'image/webp') {
   if (f.provider === 'local') {
     const file = fileFor(f.key)

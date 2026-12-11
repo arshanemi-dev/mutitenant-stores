@@ -57,8 +57,8 @@ export async function createAdmin(db: Db, input: AdminInput, actorId: string) {
       await audit(q, { actorType: 'master', actorId, action: 'admin.create', targetType: 'admin', targetId: u.id, after: { ...input } })
       return u
     })
-    await sendInvite(db, user.id, input.mobile, input.email, token, input.companyName)
-    return { id: user.id }
+    const inviteUrl = await sendInvite(db, user.id, input.mobile, input.email, token, input.companyName)
+    return { id: user.id, inviteUrl }
   } catch (e) {
     if (isUniqueViolation(e)) throw new ApiError(409, 'An account with this email or mobile already exists', 'duplicate', { email: 'Already used', mobile: 'Already used' })
     throw e
@@ -73,9 +73,11 @@ async function sendInvite(db: Db, userId: string, mobile: string, email: string,
     const id = await queueMessage(db, { channel, to, template: 'invite', payload, idempotencyKey: `${key}:${channel}` })
     if (id) {
       const { deliver } = await import('../notify')
-      await deliver(db, id)
+      await deliver(db, id).catch(() => {})
     }
   }
+  // The master can also copy this link and send it by hand.
+  return link
 }
 
 export async function resendInvite(db: Db, userId: string, actorId: string) {
@@ -86,7 +88,7 @@ export async function resendInvite(db: Db, userId: string, actorId: string) {
   await db.query(`update invites set used_at = now() where user_id = $1 and used_at is null`, [userId])
   await db.query(`insert into invites (user_id, token_hash, expires_at) values ($1, $2, now() + interval '72 hours')`, [userId, sha256(token)])
   await audit(db, { actorType: 'master', actorId, action: 'admin.invite_resend', targetType: 'admin', targetId: userId })
-  await sendInvite(db, userId, u.mobile, u.email, token, u.company_name)
+  return { inviteUrl: await sendInvite(db, userId, u.mobile, u.email, token, u.company_name) }
 }
 
 export async function getInvite(q: Queryable, token: string) {

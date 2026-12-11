@@ -12,6 +12,8 @@ const APP_HOST = (process.env.APP_HOST ?? 'app.localhost:3030').toLowerCase()
 const PLATFORM = (process.env.PLATFORM_DOMAIN ?? 'localhost:3030').toLowerCase()
 const isDev = process.env.NODE_ENV !== 'production'
 // Photos of Cloudflare R2 stores may come straight from the bucket's public address.
+// Photo uploads go from the browser straight to the R2 bucket.
+const R2_UPLOAD = process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : ''
 const R2_ORIGIN = (() => { try { return process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).origin : '' } catch { return '' } })()
 
 function csp(nonce: string) {
@@ -22,7 +24,7 @@ function csp(nonce: string) {
     `img-src 'self' blob: data:${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
     `media-src 'self'${R2_ORIGIN ? ` ${R2_ORIGIN}` : ''}`,
     `font-src 'self'`,
-    `connect-src 'self'${isDev ? ' ws: wss:' : ''}`,
+    `connect-src 'self'${R2_UPLOAD ? ` ${R2_UPLOAD}` : ''}${isDev ? ' ws: wss:' : ''}`,
     `object-src 'none'`,
     `base-uri 'self'`,
     `form-action 'self'`,
@@ -56,6 +58,9 @@ export function proxy(req: NextRequest) {
     url.host = APP_HOST
     return NextResponse.redirect(url)
   }
+  // Vercel runs the hourly job on the deployment's own *.vercel.app address, not APP_HOST. The route
+  // itself refuses any call without CRON_SECRET.
+  if (pathname.startsWith('/api/cron/')) return done(NextResponse.next({ request: { headers } }))
   // A store host
   if (pathname.startsWith('/_next/') || pathname.startsWith('/media/') || pathname.startsWith('/api/store/') || pathname === '/favicon.ico') {
     return done(NextResponse.next({ request: { headers } }))

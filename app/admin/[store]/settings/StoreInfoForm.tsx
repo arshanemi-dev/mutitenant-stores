@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Building2, ImagePlus, Lock, Trash2 } from 'lucide-react'
 import { api, errorText } from '@/lib/client/api'
+import { uploadPhoto } from '@/lib/client/upload'
 import { useForm } from '@/lib/client/useForm'
 import { stateName } from '@/lib/shared/gstin'
 import { Button } from '@/components/ui/Button'
@@ -73,10 +74,7 @@ function LogoCard({ storeSlug, url }: { storeSlug: string; url?: string }) {
     if (file.size > 30 * 1024 * 1024) { toast.error('The logo is too big', 'Use a file under 30 MB.'); return }
     setBusy(true)
     try {
-      const t = await api<{ uploadUrl: string }>(`/api/admin/${storeSlug}/uploads`, { body: { kind: 'logo', bytes: file.size, contentType: file.type || 'image/png' } })
-      const res = await fetch(t.uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } })
-      const d = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(d.error ?? 'Upload failed')
+      await uploadPhoto(storeSlug, file, { kind: 'logo' })
       toast.success('Logo updated'); router.refresh()
     } catch (e) { toast.error('Could not upload the logo', errorText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }

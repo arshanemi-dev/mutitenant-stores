@@ -4,7 +4,7 @@ import { ApiError } from '../api'
 import type { Db, Queryable } from '../db'
 import { lockStore } from '../repos/subscriptions'
 import type { StoreRow } from '../repos/stores'
-import { asFiles, deleteFiles, fileFromUrl, getFile, imageKey, logoKey, mediaUrl, providerForStore, putFile, type StoredFile } from './providers'
+import { asFiles, deleteFiles, fileFromUrl, getFile, imageKey, logoKey, mediaUrl, presignUpload, providerForStore, putFile, type StoredFile } from './providers'
 
 // Files (plans/12-storage-and-quotas.md). Every stored file is a row in storage_objects, so a
 // store's usage is one SUM. Where a NEW file goes follows the store's storage setting from the
@@ -62,8 +62,8 @@ export type UploadKind = 'product_image' | 'logo'
 export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: UploadKind; productId?: string; galleryId?: string; bytes: number; contentType: string }) {
   if (t.bytes <= 0 || t.bytes > MAX_UPLOAD_BYTES) throw new ApiError(413, 'Each photo can be at most 30 MB')
   if (!ACCEPTED_TYPES.includes(t.contentType.toLowerCase())) throw new ApiError(415, 'Use a JPG, PNG, WebP or HEIC photo')
-  providerForStore(store) // stops here if the store is set to cloud storage the server can't reach
-  return db.tx(async (q) => {
+  const provider = providerForStore(store) // stops here if the store is set to cloud storage the server can't reach
+  const ticket = await db.tx(async (q) => {
     await lockStore(q, store.id)
     if (t.kind === 'product_image') {
       if (!t.productId || !t.galleryId) throw new ApiError(400, 'Missing product')
@@ -77,11 +77,17 @@ export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: Upl
     assertQuota(await storageUsage(q, store), t.bytes)
     const [row] = await q.query<{ id: string }>(
       `insert into storage_objects (store_id, provider, object_key, bytes, kind, status, reserved_until, meta)
-       values ($1, 'local', 'pending', $2, 'raw_upload', 'reserved', now() + interval '15 minutes', $3::jsonb) returning id`,
-      [store.id, t.bytes, JSON.stringify({ kind: t.kind, productId: t.productId ?? null, galleryId: t.galleryId ?? null, contentType: t.contentType })])
-    await q.query('update storage_objects set object_key = $2 where id = $1', [row.id, `raw/${store.id}/${row.id}`])
-    return { id: row.id, uploadUrl: `/api/admin/${store.slug}/uploads/${row.id}`, method: 'PUT' as const }
+       values ($1, $4, 'pending', $2, 'raw_upload', 'reserved', now() + interval '15 minutes', $3::jsonb) returning id`,
+      [store.id, t.bytes, JSON.stringify({ kind: t.kind, productId: t.productId ?? null, galleryId: t.galleryId ?? null, contentType: t.contentType }), provider])
+    const key = `raw/${store.id}/${row.id}`
+    await q.query('update storage_objects set object_key = $2 where id = $1', [row.id, key])
+    return { id: row.id, key }
   })
+  const route = `/api/admin/${store.slug}/uploads/${ticket.id}`
+  // R2: the browser PUTs the file straight to the bucket, then asks the server to finish (confirmUrl).
+  // Own disk: the browser PUTs the file to this app, which finishes at once.
+  if (provider === 'r2') return { id: ticket.id, uploadUrl: await presignUpload(ticket.key, t.contentType), method: 'PUT' as const, confirmUrl: route }
+  return { id: ticket.id, uploadUrl: route, method: 'PUT' as const, confirmUrl: null }
 }
 
 /** Reads the request body but stops as soon as it is bigger than the ticket said. */
@@ -127,12 +133,38 @@ async function toWebpVariants(input: Buffer, widths: readonly number[]) {
   return out
 }
 
-export async function receiveUpload(db: Db, store: StoreRow, ticketId: string, body: ReadableStream<Uint8Array> | null) {
-  const [t] = await db.query<{ id: string; bytes: number; object_key: string; meta: any }>(
-    `select id, bytes, object_key, meta from storage_objects
+async function liveTicket(db: Db, store: StoreRow, ticketId: string) {
+  const [t] = await db.query<{ id: string; bytes: number; object_key: string; provider: string; meta: any }>(
+    `select id, bytes, object_key, provider, meta from storage_objects
      where id = $1 and store_id = $2 and kind = 'raw_upload' and status = 'reserved' and reserved_until > now()`, [ticketId, store.id])
   if (!t) throw new ApiError(410, 'This upload expired. Please try again.')
-  const raw = await readLimited(body, Number(t.bytes) + 1024)
+  return t
+}
+
+/** Own-disk upload: the file comes in the request body. */
+export async function receiveUpload(db: Db, store: StoreRow, ticketId: string, body: ReadableStream<Uint8Array> | null) {
+  const t = await liveTicket(db, store, ticketId)
+  if (t.provider !== 'local') throw new ApiError(400, 'Upload this file to the storage link instead')
+  return finishUpload(db, store, t, await readLimited(body, Number(t.bytes) + 1024))
+}
+
+/** R2 upload: the browser already put the file in the bucket; read it back, make the WebP sizes, drop the original. */
+export async function confirmUpload(db: Db, store: StoreRow, ticketId: string) {
+  const t = await liveTicket(db, store, ticketId)
+  if (t.provider !== 'r2') throw new ApiError(400, 'Nothing to confirm for this upload')
+  const raw: StoredFile = { provider: 'r2', key: t.object_key }
+  let bytes: Buffer
+  try { bytes = await getFile(raw) } catch { throw new ApiError(400, 'The photo did not reach storage. Please try again.') }
+  try {
+    if (bytes.byteLength > Number(t.bytes) + 1024) throw new ApiError(413, 'The file is bigger than allowed')
+    return await finishUpload(db, store, t, bytes)
+  } finally {
+    await deleteFiles([raw])
+  }
+}
+
+async function finishUpload(db: Db, store: StoreRow, t: { id: string; meta: any }, raw: Buffer) {
+  const ticketId = t.id
   try {
     if (t.meta.kind === 'logo') return { logo: await saveLogo(db, store, raw) }
     return { image: await saveProductImage(db, store, { productId: t.meta.productId, galleryId: t.meta.galleryId, input: raw, ticketId }) }
@@ -253,6 +285,8 @@ export async function removeLogo(db: Db, storeId: string) {
 
 /** Cron: free space held by uploads that never arrived (raw bytes are never kept, so only rows change). */
 export async function sweepReservations(db: Db) {
-  const rows = await db.query(`update storage_objects set status = 'deleted' where status = 'reserved' and reserved_until < now() returning id`)
+  const rows = await db.query<{ provider: string; object_key: string }>(
+    `update storage_objects set status = 'deleted' where status = 'reserved' and reserved_until < now() returning provider, object_key`)
+  await deleteFiles(asFiles(rows.filter((r) => r.provider === 'r2'))) // uploads that reached R2 but were never finished
   return rows.length
 }

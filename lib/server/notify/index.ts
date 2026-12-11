@@ -5,6 +5,7 @@ import { decrypt, encrypt } from '../security/crypto'
 import { maskEmail, maskMobile } from '@/lib/shared/text'
 import { isDemoMobile } from '@/lib/shared/demo'
 import { sendSmsOtp, sendWhatsappDocument, sendWhatsappOtp } from './msg91'
+import { emailConfigured, sendEmail } from './email'
 
 // Messages go through `notification_outbox` with retries (plans/10 "Message outbox").
 // When no provider is set up in development, messages go to the "dev inbox" (/dev/outbox)
@@ -39,8 +40,15 @@ function devInbox(channel: Channel, to: string, template: Template, payload: Rec
 async function send(channel: Channel, to: string, template: Template, payload: Record<string, any>): Promise<Result> {
   // Demo accounts have made-up numbers: never send them real messages (lib/shared/demo.ts).
   if (isDev && channel !== 'email' && isDemoMobile(to)) return devInbox(channel, to, template, payload)
-  if (template === 'otp' && channel === 'whatsapp' && env.MSG91_WA_OTP_TEMPLATE) return sendWhatsappOtp(to, String(payload.code))
-  if (template === 'otp' && channel === 'sms' && env.MSG91_SMS_TEMPLATE_ID) return sendSmsOtp(to, String(payload.code))
+  if (channel === 'email' && emailConfigured()) return sendEmail(to, template, payload)
+  if (template === 'otp' && (channel === 'whatsapp' || channel === 'sms')) {
+    // WhatsApp first; if it is not set up or fails, the same code goes by SMS.
+    if (channel === 'whatsapp' && env.MSG91_WA_OTP_TEMPLATE) {
+      const r = await sendWhatsappOtp(to, String(payload.code))
+      if (r.ok || !env.MSG91_SMS_TEMPLATE_ID) return r
+    }
+    if (env.MSG91_SMS_TEMPLATE_ID) return sendSmsOtp(to, String(payload.code))
+  }
   if ((template === 'new_order_bill' || template === 'order_bill_customer') && channel === 'whatsapp' && process.env.MSG91_WA_BILL_TEMPLATE) {
     return sendWhatsappDocument(to, template, payload)
   }

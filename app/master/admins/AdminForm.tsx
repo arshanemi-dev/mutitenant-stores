@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Building2, Send, UserRound } from 'lucide-react'
 import { useForm } from '@/lib/client/useForm'
@@ -9,6 +10,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Field'
 import { AddressFields } from '@/components/forms/AddressFields'
 import { GstinInput } from '@/components/forms/GstinInput'
+import { InviteLinkModal } from './[id]/AdminActions'
 
 type Values = { name: string; mobile: string; email: string; companyName: string; gstin: string; pan: string; address1: string; address2: string; city: string; stateCode: string; pincode: string }
 
@@ -18,6 +20,7 @@ export function AdminForm({ adminId, initial, invited }: { adminId?: string; ini
   const f = useForm<Values>({ name: '', mobile: '', email: '', companyName: '', gstin: '', pan: '', address1: '', address2: '', city: '', stateCode: '', pincode: '', ...initial })
   const v = f.values
   const editing = !!adminId
+  const [created, setCreated] = useState<{ id: string; inviteUrl: string } | null>(null)
 
   async function save(e: React.FormEvent) {
     e.preventDefault()
@@ -27,8 +30,8 @@ export function AdminForm({ adminId, initial, invited }: { adminId?: string; ini
       if (r) { toast.success('Company details saved'); router.refresh() }
       return
     }
-    const r = await f.submit<{ id: string }>('/api/master/admins', { ...company, name: v.name, mobile: v.mobile, email: v.email })
-    if (r) { toast.success('Admin created', 'The invite is on its way by WhatsApp and email.'); router.push(`/master/admins/${r.id}`) }
+    const r = await f.submit<{ id: string; inviteUrl: string }>('/api/master/admins', { ...company, name: v.name, mobile: v.mobile, email: v.email })
+    if (r) { toast.success('Admin created'); setCreated(r) }
   }
 
   const errs = Object.fromEntries(Object.entries(f.errors).map(([k, val]) => [k.replace(/^data\./, ''), val]))
@@ -59,6 +62,7 @@ export function AdminForm({ adminId, initial, invited }: { adminId?: string; ini
         <Button type="submit" loading={f.busy} icon={editing ? undefined : <Send className="size-4" />}>{editing ? 'Save details' : 'Create and send invite'}</Button>
       </div>
       {invited && null}
+      <InviteLinkModal link={created?.inviteUrl ?? ''} onClose={() => created && router.push(`/master/admins/${created.id}`)} />
     </form>
   )
 }

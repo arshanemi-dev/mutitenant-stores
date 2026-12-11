@@ -10,6 +10,7 @@ import { confirmOpenOrder, openOrderSummary, saveInvoice, sellerSaveQuote, start
 import { recordPayment } from '../repos/accounts'
 import { getCompany, getStoreSettings, type StoreRow } from '../repos/stores'
 import { saveProductImage } from '../storage'
+import { r2Configured } from '../storage/providers'
 import { gstinCheckChar } from '@/lib/shared/gstin'
 import { autoSku } from '@/lib/shared/priceTree'
 import type { ProductInput } from '@/lib/shared/schemas'
@@ -59,9 +60,12 @@ export async function seedDemoIfEmpty(db: Db) {
      on conflict (user_id) do nothing`,
     [admin.id, withCheck('24AABCS1234F1Z')])
 
+  // On a real database the demo photos go to Cloudflare R2 (when set up), so they also show on a host
+  // with no lasting disk such as Vercel. The local test database keeps them on this computer.
+  const storageMode = db.kind === 'postgres' && r2Configured() ? 'r2' : 'supabase'
   const { id: storeId } = await createStore(db, {
     adminId: admin.id, name: 'Shree Textiles', slug: 'demo', planId: planIds.monthly, startDate: new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10),
-    payment: { kind: 'paid', mode: 'upi', reference: 'UPI-DEMO-001' }, storageMode: 'supabase', storageQuotaGb: 1, layout: 'classic',
+    payment: { kind: 'paid', mode: 'upi', reference: 'UPI-DEMO-001' }, storageMode, storageQuotaGb: 1, layout: 'classic',
   }, master.id)
 
   await db.query(

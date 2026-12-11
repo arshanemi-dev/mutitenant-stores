@@ -18,6 +18,6 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(async (req, { pa
   const db = await getDb()
   if (input.action === 'company') await updateCompany(db, id, input.data, user.id)
   else if (input.action === 'status') await setAdminStatus(db, id, input.status, user.id)
-  else await resendInvite(db, id, user.id)
+  else return { ok: true, ...(await resendInvite(db, id, user.id)) }
   return { ok: true }
 })

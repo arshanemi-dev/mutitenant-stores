@@ -40,6 +40,15 @@ const schema = z.object({
   MSG91_WA_OTP_BUTTON: z.enum(['true', 'false']).default('true'),
   MSG91_SMS_TEMPLATE_ID: z.string().optional(),
   MSG91_SMS_OTP_VAR: z.string().default('VAR1'),
+  /** SMTP mailbox for email codes and invites. Port 465 = SSL, 587 = STARTTLS. */
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
+  NEXT_PUBLIC_PLATFORM_NAME: z.string().default('StoreDesk'),
+  /** Keep every store's photos in R2 (needed on Vercel: no lasting disk). Automatic on Vercel. */
+  FILES_ON_R2: z.enum(['true', 'false']).default(process.env.VERCEL ? 'true' : 'false'),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional(),
 })
