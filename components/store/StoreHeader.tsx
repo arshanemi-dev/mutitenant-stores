@@ -35,10 +35,6 @@ export function StoreHeader({ name, logo, customer }: { name: string; logo?: str
     </Link>
   )
 
-  const mobile: Array<[string, string, React.ReactNode]> = loggedIn
-    ? [['/', 'Products', <LayoutGrid key="h" className="size-4" />], ['/wishlist', 'Wishlist', <Heart key="w" className="size-4" />], ['/orders', 'Orders', <Package key="o" className="size-4" />], ['/account', 'Profile', <UserRound key="a" className="size-4" />]]
-    : [['/', 'Products', <LayoutGrid key="h" className="size-4" />], ['/about', 'Company', <Building2 key="b" className="size-4" />], ['/login', 'Log in', <LogIn key="l" className="size-4" />]]
-
   return (
     <header className="sticky top-0 z-40 border-b border-st-border bg-st-surface/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
@@ -55,8 +51,17 @@ export function StoreHeader({ name, logo, customer }: { name: string; logo?: str
             </>
           ) : link('/about', 'Company', <Building2 className="size-4" />)}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
-          {!loggedIn && <Link href="/login" className="hidden items-center gap-2 rounded-st px-3 py-2 text-sm font-medium text-st-muted hover:text-st-text sm:flex"><LogIn className="size-4" /> Log in</Link>}
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
+          {/* Phones: the menu lives in this bar as icons (logo = Products; orders and details are in the profile menu) */}
+          {loggedIn ? (
+            <Link href="/wishlist" aria-label={`Wishlist, ${saved} saved`} className={cn('relative grid size-10 place-items-center rounded-full text-st-muted transition-colors hover:bg-st-primary/5 hover:text-st-text md:hidden', isOn(pathname, '/wishlist') && 'text-st-primary')}>
+              <Heart className="size-5" />
+              {saved > 0 && <span className="absolute right-0.5 top-0.5 grid min-w-4 place-items-center rounded-full bg-st-primary px-1 text-[10px] font-bold leading-4 text-st-on-primary tabular-nums">{saved > 99 ? '99+' : saved}</span>}
+            </Link>
+          ) : (
+            <Link href="/about" aria-label="Company details" className={cn('relative grid size-10 place-items-center rounded-full text-st-muted transition-colors hover:bg-st-primary/5 hover:text-st-text md:hidden', isOn(pathname, '/about') && 'text-st-primary')}><Building2 className="size-5" /></Link>
+          )}
+          {!loggedIn && <Link href="/login" aria-label="Log in" className="flex items-center gap-2 rounded-st px-2.5 py-2 text-sm font-medium text-st-muted hover:text-st-text sm:px-3"><LogIn className="size-5 sm:size-4" /><span className="hidden sm:inline">Log in</span></Link>}
           <Link href="/cart" className={cn('relative flex items-center gap-2 rounded-st bg-st-primary px-3.5 py-2 text-sm font-semibold text-st-on-primary shadow-sm transition-transform hover:brightness-110', bump && 'scale-105')} aria-label={`Cart, ${count} items`}>
             <ShoppingBag className="size-4" />
             <span className="hidden sm:inline">Cart</span>
@@ -65,11 +70,6 @@ export function StoreHeader({ name, logo, customer }: { name: string; logo?: str
           {customer && <ProfileMenu customer={customer} saved={saved} />}
         </div>
       </div>
-      <nav className="flex border-t border-st-border md:hidden">
-        {mobile.map(([href, label, icon]) => (
-          <Link key={href} href={href} className={cn('flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-medium', isOn(pathname, href) ? 'text-st-primary' : 'text-st-muted')}>{icon}{label}</Link>
-        ))}
-      </nav>
     </header>
   )
 }
@@ -109,7 +109,7 @@ function ProfileMenu({ customer, saved }: { customer: NonNullable<Customer>; sav
         <ChevronDown className={cn('size-4 text-st-muted transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-72 origin-top-right animate-pop-menu rounded-st-lg border border-st-border bg-st-card p-2 shadow-xl shadow-black/10">
+        <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] origin-top-right animate-pop-menu rounded-st-lg border border-st-border bg-st-card p-2 shadow-xl shadow-black/10">
           <div className="border-b border-st-border px-3 pb-3 pt-1.5">
             <p className="truncate text-sm font-semibold">{label}</p>
             <p className="truncate text-xs text-st-muted">{customer.login}</p>

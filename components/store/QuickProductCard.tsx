@@ -13,7 +13,7 @@ const WORDS = 20
 
 /**
  * Theme 2 ("quick order") — a whole product in one card, no product page:
- * photos → title (1 line) → description (1 line, More details) → colour → price → sizes → Add to cart → − qty +.
+ * photos → title (1 line) → description (1 line, More details) → colour → sizes → [price | Add to cart → − qty +].
  */
 export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote: string }) {
   const cart = useCart()
@@ -116,7 +116,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           </button>
         </div>
 
-        {/* Option levels: colour above the price, sizes (last level) right below it */}
+        {/* Option levels: colour first, sizes (last level) after it */}
         {p.levels.map((lvl, d) => {
           if (d === p.levels.length - 1 && p.levels.length > 1) return null
           const opts = children.get(d === 0 ? null : path[d - 1]) ?? []
@@ -155,15 +155,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           )
         })}
 
-        {/* Price (changes with the size picked) */}
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="text-2xl font-bold tabular-nums">{formatINR(price)}</span>
-          {priceNote && <span className="text-xs text-st-muted">{priceNote}</span>}
-          {off >= 5 && <span className="text-sm text-st-muted line-through tabular-nums">{formatINR(p.mrpPaise!)}</span>}
-          {stock !== null && <span className={cn('ml-auto text-xs font-medium', out ? 'text-rose-600' : stock <= 5 ? 'text-amber-600' : 'text-emerald-600')}>{out ? 'Out of stock' : stock <= 5 ? `Only ${stock} left` : 'In stock'}</span>}
-        </div>
-
-        {/* Sizes: just the size; picking one changes the price above */}
+        {/* Sizes: just the size; picking one changes the price below */}
         {p.levels.map((lvl, d) => {
           if (p.levels.length < 2 || d !== p.levels.length - 1) return null
           const opts = children.get(d === 0 ? null : path[d - 1]) ?? []
@@ -200,18 +192,28 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           )
         })}
 
-        {/* 5. Add to cart → − qty + */}
-        <div className="mt-auto">
+        {/* Bottom row: price on the left (changes with the size picked), Add to cart on the right */}
+        <div className="mt-auto flex items-center justify-between gap-3 border-t border-st-border pt-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-xl font-bold tabular-nums sm:text-2xl">{formatINR(price, { decimals: false })}</span>
+              {off >= 5 && <span className="text-xs text-st-muted line-through tabular-nums">{formatINR(p.mrpPaise!, { decimals: false })}</span>}
+            </div>
+            <p className="truncate text-[11px] text-st-muted">
+              {stock !== null && <span className={cn('font-medium', out ? 'text-rose-600' : stock <= 5 ? 'text-amber-600' : 'text-emerald-600')}>{out ? 'Out of stock' : stock <= 5 ? `Only ${stock} left` : 'In stock'}</span>}
+              {priceNote && <>{stock !== null && ' · '}{priceNote}</>}
+            </p>
+          </div>
           {inCart > 0 ? (
-            <div className="flex h-12 items-center overflow-hidden rounded-st bg-st-primary text-st-on-primary shadow-md shadow-st-primary/20" role="group" aria-label={`${p.title} in cart`}>
-              <button type="button" onClick={() => cart.setQty(p.id, nodeId, inCart - 1)} className="grid h-full w-14 place-items-center transition hover:bg-black/10" aria-label="One less"><Minus className="size-5" /></button>
-              <span className="flex-1 text-center font-semibold tabular-nums" aria-live="polite">{inCart} <span className="text-sm font-normal opacity-90">in cart</span></span>
-              <button type="button" onClick={() => cart.setQty(p.id, nodeId, inCart + 1)} className="grid h-full w-14 place-items-center transition hover:bg-black/10" aria-label="One more"><Plus className="size-5" /></button>
+            <div className="flex h-11 shrink-0 items-center overflow-hidden rounded-st bg-st-primary text-st-on-primary shadow-md shadow-st-primary/20" role="group" aria-label={`${p.title} in cart`}>
+              <button type="button" onClick={() => cart.setQty(p.id, nodeId, inCart - 1)} className="grid h-full w-10 place-items-center transition hover:bg-black/10" aria-label="One less"><Minus className="size-4" /></button>
+              <span className="min-w-8 text-center font-semibold tabular-nums" aria-live="polite">{inCart}</span>
+              <button type="button" onClick={() => cart.setQty(p.id, nodeId, inCart + 1)} className="grid h-full w-10 place-items-center transition hover:bg-black/10" aria-label="One more"><Plus className="size-4" /></button>
             </div>
           ) : (
             <button type="button" onClick={add} disabled={out || (!simple && !leaf)}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-st border-2 border-st-primary font-semibold text-st-primary transition hover:bg-st-primary hover:text-st-on-primary disabled:border-st-border disabled:text-st-muted disabled:hover:bg-transparent">
-              <ShoppingBag className="size-5" /> {out ? 'Out of stock' : 'Add to cart'}
+              className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-st bg-st-primary px-4 text-sm font-semibold text-st-on-primary shadow-md shadow-st-primary/20 transition hover:brightness-110 disabled:bg-st-border disabled:text-st-muted disabled:shadow-none">
+              <ShoppingBag className="size-4" /> {out ? 'Sold out' : 'Add to cart'}
             </button>
           )}
         </div>
