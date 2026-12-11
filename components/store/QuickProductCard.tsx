@@ -7,6 +7,7 @@ import { formatINR } from '@/lib/shared/money'
 import { effectivePrice, indexNodes, isActivePath, leafNodes, nodePath, priceRange, type TreeNode } from '@/lib/shared/priceTree'
 import type { QuickProduct } from '@/lib/server/repos/products'
 import { useCart } from './Cart'
+import { WishButton } from './Wishlist'
 
 const WORDS = 20
 
@@ -83,6 +84,7 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
           </div>
         ) : <span className="grid size-full place-items-center text-st-muted"><ImageOff className="size-7" /></span>}
         {off >= 5 && <span className="absolute left-3 top-3 rounded-st bg-st-accent px-2 py-0.5 text-xs font-bold text-st-on-accent">{off}% off</span>}
+        <WishButton productId={p.id} title={p.title} className="absolute right-3 top-3 z-10" />
         {photos.length > 1 && (
           <>
             <button type="button" onClick={() => go(shot - 1)} disabled={shot === 0} aria-label="Previous photo" className="absolute left-2 top-1/2 hidden size-9 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-zinc-800 shadow-md transition hover:bg-white disabled:opacity-0 sm:grid sm:opacity-0 sm:group-hover:opacity-100"><ChevronLeft className="size-5" /></button>

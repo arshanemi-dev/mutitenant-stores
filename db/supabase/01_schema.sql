@@ -8,6 +8,7 @@
 --   • store/0001_store.sql
 --   • store/0002_quotes_inventory.sql
 --   • store/0003_lock_data_api.sql
+--   • store/0004_wishlist.sql
 --
 -- How: Supabase → SQL Editor → New query → paste this whole file → Run.
 -- Safe to run again: finished steps are skipped. Then run 02_start_data.sql once.
@@ -744,6 +745,35 @@ end $$;
 $m_store_0003_lock_data_api_sql$;
   insert into _platform_migrations (version, checksum) values ('store/0003_lock_data_api.sql', '72caa91b0145dea427b9167dba683463315b52a55f52c885782c57ed538566d5');
   raise notice 'applied store/0003_lock_data_api.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- store/0004_wishlist.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'store/0004_wishlist.sql') then
+    raise notice 'skip store/0004_wishlist.sql (already applied)';
+    return;
+  end if;
+  execute $m_store_0004_wishlist_sql$
+-- Wishlist: products a logged-in buyer saved for later. One row per buyer + product, per store.
+create table if not exists wishlist_items (
+  store_id uuid not null,
+  customer_id uuid not null,
+  product_id uuid not null,
+  created_at timestamptz not null default now(),
+  primary key (store_id, customer_id, product_id),
+  foreign key (store_id, customer_id) references customers (store_id, id) on delete cascade,
+  foreign key (store_id, product_id) references products (store_id, id) on delete cascade
+);
+create index if not exists wishlist_items_recent_idx on wishlist_items (store_id, customer_id, created_at desc);
+
+-- Same lock as 0003: no Supabase Data API access (the API roles already have no default rights).
+alter table wishlist_items enable row level security;
+$m_store_0004_wishlist_sql$;
+  insert into _platform_migrations (version, checksum) values ('store/0004_wishlist.sql', '664d51490bde4b7fc2658aadd87b22cdd5f7db2453c8b58898656582a50fcb7f');
+  raise notice 'applied store/0004_wishlist.sql';
 end $outer$;
 
 commit;

@@ -1,6 +1,6 @@
 import 'server-only'
 import { ApiError } from '../api'
-import { isUniqueViolation, type Db, type Queryable } from '../db'
+import { isUniqueViolation, pgArray, type Db, type Queryable } from '../db'
 import { audit } from '../security/limits'
 import { assertCanAddProducts, planUsage } from './subscriptions'
 import { indexNodes, leafNodes, priceRange, type TreeNode } from '@/lib/shared/priceTree'
@@ -257,10 +257,11 @@ export async function listProductsAdmin(q: Queryable, storeId: string, o: { sear
 }
 
 // ── Storefront reads (only active products, never more than the plan limit) ─────
-export async function listStoreProducts(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; offset?: number; take?: number }) {
+export async function listStoreProducts(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; offset?: number; take?: number; ids?: string[] }) {
   const params: unknown[] = [storeId, o.limit]
   let search = ''
   if (o.search) { params.push(`%${o.search.toLowerCase()}%`); search = `and (lower(title) like $${params.length} or lower(sku) like $${params.length})` }
+  if (o.ids) { params.push(pgArray(o.ids)); search += ` and p.id = any($${params.length}::uuid[])` }
   const rows = await q.query<any>(
     `with visible as (select * from products where store_id = $1 and status = 'active' order by position desc, created_at desc limit $2)
      select p.id, p.slug, p.title, p.sku, p.base_price_paise, p.mrp_paise, p.created_at, p.unit,
@@ -310,9 +311,10 @@ export type QuickProduct = {
 const htmlText = (html: string) => html.replace(/<\/(p|li|h3|h4)>/gi, ' ').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
 
-export async function listStoreCatalog(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; slug?: string }): Promise<QuickProduct[]> {
+export async function listStoreCatalog(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; slug?: string; ids?: string[] }): Promise<QuickProduct[]> {
   const params: unknown[] = [storeId, o.limit]
   let where = 'true'
+  if (o.ids) { params.push(pgArray(o.ids)); where += ` and id = any($${params.length}::uuid[])` }
   if (o.search) { params.push(`%${o.search.toLowerCase()}%`); where += ` and (lower(title) like $${params.length} or lower(sku) like $${params.length})` }
   if (o.slug) { params.push(o.slug); where += ` and slug = $${params.length}` }
   const products = await q.query<any>(

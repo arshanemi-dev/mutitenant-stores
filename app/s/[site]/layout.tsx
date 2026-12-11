@@ -9,6 +9,8 @@ import { ToastProvider } from '@/components/ui/Toast'
 import { CartProvider } from '@/components/store/Cart'
 import { StoreHeader } from '@/components/store/StoreHeader'
 import { StoreFooter } from '@/components/store/StoreFooter'
+import { WishlistProvider } from '@/components/store/Wishlist'
+import { wishlistIds } from '@/lib/server/repos/wishlist'
 
 type P = { params: Promise<{ site: string }> }
 
@@ -28,7 +30,11 @@ export default async function StoreLayout({ children, params }: P & { children: 
   const sf = await getStorefront(decodeURIComponent((await params).site))
   if (!sf || sf.store.status === 'suspended') notFound()
   const customer = await currentCustomer(sf.store.id)
-  const open = customer ? await openOrderSummary(await getDb(), sf.store.id, customer.id) : null
+  const db = await getDb()
+  const [open, saved] = customer
+    ? await Promise.all([openOrderSummary(db, sf.store.id, customer.id), wishlistIds(db, sf.store.id, customer.id)])
+    : [null, [] as string[]]
+  const who = customer ? { name: customer.name || customer.company_name || '', login: customer.mobile ?? customer.email ?? '' } : null
   const t = sf.settings.theme
   // Every value here was checked by the theme schema (hex colours, a known font, a number), so it is safe in CSS.
   const vars = Object.entries(themeCssVars(t)).map(([k, v]) => `${k}:${v}`).join(';')
@@ -38,11 +44,13 @@ export default async function StoreLayout({ children, params }: P & { children: 
     <ToastProvider>
       <style dangerouslySetInnerHTML={{ __html: css }} />
       <CartProvider storeId={sf.store.id} initialOpen={open}>
-        <div className="flex min-h-dvh flex-col bg-st-bg font-st text-st-text antialiased">
-          <StoreHeader name={name} logo={sf.settings.profile.logoUrl} loggedIn={!!customer} />
-          <main className="flex-1">{children}</main>
-          <StoreFooter sf={sf} />
-        </div>
+        <WishlistProvider key={customer?.id ?? 'guest'} enabled={!!customer} initial={saved}>
+          <div className="flex min-h-dvh flex-col bg-st-bg font-st text-st-text antialiased">
+            <StoreHeader name={name} logo={sf.settings.profile.logoUrl} customer={who} />
+            <main className="flex-1">{children}</main>
+            <StoreFooter sf={sf} />
+          </div>
+        </WishlistProvider>
       </CartProvider>
     </ToastProvider>
   )

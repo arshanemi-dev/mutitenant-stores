@@ -1,13 +1,16 @@
 import Link from 'next/link'
 import { ImageOff } from 'lucide-react'
 import { formatINR } from '@/lib/shared/money'
+import { WishButton } from './Wishlist'
 
 export type Card = { id: string; slug: string; title: string; priceMin: number; priceMax: number; mrpPaise: number | null; image: string | null; colors: Array<{ value: string; hex: string }>; inStock: boolean }
 
 export function ProductCard({ p, priority }: { p: Card; priority?: boolean }) {
   const off = p.mrpPaise && p.mrpPaise > p.priceMin ? Math.round((1 - p.priceMin / Number(p.mrpPaise)) * 100) : 0
   return (
-    <Link href={`/p/${p.slug}`} className="group flex flex-col overflow-hidden rounded-st-lg border border-st-border bg-st-card transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/5">
+    <div className="relative flex">
+    <WishButton productId={p.id} title={p.title} size="sm" className="absolute right-2.5 top-2.5 z-10" />
+    <Link href={`/p/${p.slug}`} className="group flex flex-1 flex-col overflow-hidden rounded-st-lg border border-st-border bg-st-card transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/5">
       <div className="relative aspect-[4/5] overflow-hidden bg-st-surface">
         {p.image ? <img src={p.image} alt={p.title} loading={priority ? 'eager' : 'lazy'} className="size-full object-cover transition duration-500 group-hover:scale-[1.03]" /> : <span className="grid size-full place-items-center text-st-muted"><ImageOff className="size-6" /></span>}
         {off >= 5 && <span className="absolute left-2.5 top-2.5 rounded-st bg-st-accent px-2 py-0.5 text-xs font-bold text-st-on-accent">{off}% off</span>}
@@ -27,5 +30,6 @@ export function ProductCard({ p, priority }: { p: Card; priority?: boolean }) {
         )}
       </div>
     </Link>
+    </div>
   )
 }

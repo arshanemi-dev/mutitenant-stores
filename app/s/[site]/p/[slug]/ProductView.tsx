@@ -9,6 +9,7 @@ import { effectivePrice, indexNodes, isActivePath, leafNodes, nodePath, priceRan
 import { useCart } from '@/components/store/Cart'
 import { useToast } from '@/components/ui/Toast'
 import { Stepper } from '@/components/store/Stepper'
+import { WishButton } from '@/components/store/Wishlist'
 
 type Product = { id: string; slug: string; title: string; sku: string; descriptionHtml: string; basePricePaise: number; mrpPaise: number | null; gstRate: number; hsn: string | null; unit: string; minOrderQty: number }
 type Img = { id: string; galleryId: string; position: number; variants: Record<string, string>; alt: string | null }
@@ -91,7 +92,10 @@ export function ProductView({ product: p, levels, nodes: all, images, priceNote 
 
       {/* Details */}
       <div className="pb-28 lg:pb-0">
-        <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">{p.title}</h1>
+        <div className="flex items-start justify-between gap-3">
+          <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">{p.title}</h1>
+          <WishButton productId={p.id} title={p.title} />
+        </div>
         <p className="mt-1 font-mono text-xs text-st-muted">SKU {leaf?.sku ?? p.sku}</p>
         <div className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="text-3xl font-bold tabular-nums">{formatINR(price)}</span>
