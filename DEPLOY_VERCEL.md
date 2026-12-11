@@ -36,7 +36,7 @@ This folder is its own git repository (`arshanemi-dev/mutitenant-stores`). Push 
 3. Click **Deploy**.
 
 `vercel.json` already sets two things:
-- The server region is **Mumbai (`bom1`)**, close to an India Supabase project. If your Supabase region is not Mumbai, change `bom1` to the region nearest to it.
+- The server region is **Singapore (`sin1`)**, the same place as your Supabase database (ap-southeast-1). Keep these two together, or every page gets slower.
 - An **hourly job** at `/api/cron/run` runs the plan clock, message retries and upload cleanup. Vercel sends `CRON_SECRET` with each call. Hobby plans allow this.
 
 ## 4. Check that it works, then add the domain

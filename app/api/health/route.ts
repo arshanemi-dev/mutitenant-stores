@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic'
 type Check = { ok: boolean; detail?: string }
 
 function hint(message: string) {
+  if (/invalid url/i.test(message)) return 'DATABASE_URL is not a proper address. It must start with postgresql:// — paste the full Transaction pooler URI from Supabase → Connect, put the password without [ ] brackets, and use a password with only letters and numbers.'
   if (/tenant\/user .* not found/i.test(message)) return 'Wrong DATABASE_URL server. Copy the Transaction pooler URI again from Supabase → Connect.'
   if (/password authentication failed/i.test(message)) return 'Wrong database password inside DATABASE_URL.'
   if (/ENOTFOUND|getaddrinfo/i.test(message)) return 'The DATABASE_URL server name does not exist. Copy it again from Supabase → Connect.'
