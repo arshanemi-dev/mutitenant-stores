@@ -52,7 +52,7 @@ export async function openPostgres(url: string): Promise<Db> {
   // Encrypt every connection that leaves this machine (Supabase etc.), unless the URL sets ?sslmode= itself.
   const u = new URL(url)
   const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)
-  const sql = postgres(url, {
+  const make = () => postgres(url, {
     ...(local || u.searchParams.has('sslmode') ? {} : { ssl: 'require' as const }),
     max: 10,
     prepare: false, // Supabase transaction pooler does not keep prepared statements
@@ -70,14 +70,56 @@ export async function openPostgres(url: string): Promise<Db> {
       json: { to: 114, from: [114, 3802], serialize: (x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x)), parse: (x: string) => JSON.parse(x) },
     },
   })
+  // Vercel freezes a function between requests, so the idle_timeout timer above never runs while
+  // frozen. Meanwhile the Supabase pooler silently drops the idle connections, and the first query
+  // after waking is written to a dead socket and hangs forever (seen live: login stuck after the
+  // OTP). The clock is right after waking, so: idle for a while → throw the old connections away
+  // and open fresh ones before the next query. And no query may hang the page: after QUERY_LIMIT
+  // the pool is reset and the request fails with a clear error instead.
+  const IDLE_RESET_MS = 15_000
+  const QUERY_LIMIT_MS = 20_000
+  const TX_LIMIT_MS = 60_000 // a transaction (e.g. a big import) may run longer than one query
+  let sql = make()
+  let active = 0
+  let lastUsed = Date.now()
+  const reset = () => {
+    const old = sql
+    sql = make()
+    old.end({ timeout: 0 }).catch(() => undefined)
+  }
+  const client = () => {
+    if (active === 0 && Date.now() - lastUsed > IDLE_RESET_MS) reset()
+    return sql
+  }
+  async function guarded<T>(run: (s: ReturnType<typeof make>) => Promise<T>, limitMs = QUERY_LIMIT_MS): Promise<T> {
+    const s = client()
+    active++
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        run(s),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            if (sql === s) reset()
+            reject(new Error('The database did not answer in time. Please try again.'))
+          }, limitMs)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+      active--
+      lastUsed = Date.now()
+    }
+  }
   const wrap = (s: any): Queryable => ({
     query: async (text, params = []) => [...(await s.unsafe(text, params as any[]))],
     exec: async (text) => { await s.unsafe(text) },
   })
   return {
     kind: 'postgres',
-    ...wrap(sql),
-    tx: (fn) => sql.begin((s: any) => fn(wrap(s))) as Promise<any>,
+    query: (text, params) => guarded((s) => wrap(s).query(text, params)) as any,
+    exec: (text) => guarded((s) => wrap(s).exec(text)),
+    tx: (fn) => guarded((s) => s.begin((t: any) => fn(wrap(t))) as Promise<any>, TX_LIMIT_MS),
     close: () => sql.end(),
   }
 }
