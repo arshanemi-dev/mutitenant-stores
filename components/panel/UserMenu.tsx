@@ -15,7 +15,8 @@ export function UserMenu({ user }: { user: { name: string; email: string; role: 
   }, [])
   async function logout() {
     await api('/api/auth/logout', { body: {} }).catch(() => undefined)
-    window.location.assign('/login')
+    // A store's own address has its panel login at /admin/login; /admin sends each host to the right one.
+    window.location.assign(user.role === 'master_admin' ? '/login' : '/admin')
   }
   return (
     <div className="relative" ref={ref}>

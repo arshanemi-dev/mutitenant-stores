@@ -21,7 +21,19 @@ export const loginOtpSchema = z.object({ challengeId: z.uuid(), code: z.string()
 const DUMMY_HASH = '$2b$12$fmGZpIBYQ71j/vxHyXMiT..Lde4MX3JSy1baB/HdoboDT1AMoeNf2'
 const homeFor = (role: string) => (role === 'master_admin' ? '/master' : '/admin')
 
-export async function startPanelLogin(db: Db, input: z.infer<typeof loginSchema>, ctx: { ip: string; userAgent?: string }) {
+type Ctx = { ip: string; userAgent?: string; /** set when logging in on a store's own address */ storeHost?: string | null }
+
+/** On a store's own address only that store's admin may log in. Returns where to go after login. */
+async function storeHostHome(user: { id: string; role: string }, storeHost: string | null | undefined): Promise<string> {
+  if (!storeHost) return homeFor(user.role)
+  const { resolveStoreByHost } = await import('../repos/stores')
+  const store = await resolveStoreByHost(storeHost)
+  // Same answer as a wrong password: no hint which accounts exist or own which store.
+  if (!store || user.role !== 'admin' || store.admin_id !== user.id) throw new ApiError(401, 'Wrong email/mobile or password')
+  return `/admin/${store.slug}`
+}
+
+export async function startPanelLogin(db: Db, input: z.infer<typeof loginSchema>, ctx: Ctx) {
   const ident = normalizeMobile(input.identifier) ?? input.identifier.toLowerCase()
   await rateLimit(db, `login:ip:${ctx.ip}`, 30, 900, 'Too many login tries from this network. Wait 15 minutes.')
   await rateLimit(db, `login:id:${sha256(ident)}`, 10, 900, 'Too many login tries for this account. Wait 15 minutes.')
@@ -33,6 +45,7 @@ export async function startPanelLogin(db: Db, input: z.infer<typeof loginSchema>
     await noteLoginFailure(db, user.id)
     throw new ApiError(401, 'Wrong email/mobile or password')
   }
+  const home = await storeHostHome(user, ctx.storeHost)
   if (user.status === 'invited') throw new ApiError(403, 'Please finish your invite first. Open the link we sent on WhatsApp/email.')
   if (user.status !== 'active') throw new ApiError(403, 'This account is paused. Please contact the platform team.')
 
@@ -48,10 +61,10 @@ export async function startPanelLogin(db: Db, input: z.infer<typeof loginSchema>
     return { step: 'otp' as const, challengeId, channel, sentTo: channel === 'email' ? maskEmail(to) : maskMobile(to), reason: user.role === 'master_admin' ? 'master' : 'new_device' }
   }
   await finishLogin(db, user.id, user.role, ctx)
-  return { step: 'done' as const, redirect: homeFor(user.role) }
+  return { step: 'done' as const, redirect: home }
 }
 
-export async function verifyPanelLogin(db: Db, input: z.infer<typeof loginOtpSchema>, ctx: { ip: string; userAgent?: string }) {
+export async function verifyPanelLogin(db: Db, input: z.infer<typeof loginOtpSchema>, ctx: Ctx) {
   const jar = await cookies()
   const nonce = jar.get(LOGIN_NONCE_COOKIE)?.value
   if (!nonce) throw new ApiError(400, 'This login took too long. Please enter your password again.', 'otp_dead')
@@ -61,6 +74,7 @@ export async function verifyPanelLogin(db: Db, input: z.infer<typeof loginOtpSch
   if (!user) throw new ApiError(400, 'This code has expired. Please log in again.', 'otp_dead')
   await verifyOtp(db, { challengeId: input.challengeId, code: input.code, purpose: 'panel_login', identifier: user.mobile ?? user.email, boundTo: sha256(nonce) })
   if (user.status !== 'active') throw new ApiError(403, 'This account is paused.')
+  const home = await storeHostHome(user, ctx.storeHost)
   jar.delete(LOGIN_NONCE_COOKIE)
   // Remember this browser for admins (the master is asked every time).
   let device = jar.get(DEVICE_COOKIE)?.value
@@ -71,10 +85,10 @@ export async function verifyPanelLogin(db: Db, input: z.infer<typeof loginOtpSch
   await db.query(
     `insert into known_devices (user_id, device_hash) values ($1, $2) on conflict (user_id, device_hash) do update set last_seen_at = now()`, [user.id, sha256(device)])
   await finishLogin(db, user.id, user.role, ctx)
-  return { redirect: homeFor(user.role) }
+  return { redirect: home }
 }
 
-async function finishLogin(db: Db, userId: string, role: string, ctx: { ip: string; userAgent?: string }) {
+async function finishLogin(db: Db, userId: string, role: string, ctx: Ctx) {
   await createSession(db, role === 'master_admin' ? 'master' : 'admin', userId, { ip: ctx.ip, userAgent: ctx.userAgent })
   await noteLoginSuccess(db, userId)
 }

@@ -5,6 +5,7 @@ import { notFound, redirect } from 'next/navigation'
 import { ApiError } from '../api'
 import { getDb } from '../db'
 import { readSession } from './sessions'
+import { panelLoginPath, storeHostOfRequest } from './panelHost'
 import type { StoreRow } from '../repos/stores'
 
 // Every route handler and page calls one of these on its first line (plans/04 §5).
@@ -25,6 +26,8 @@ export const getPanelUser = cache(async (): Promise<PanelUser | null> => {
   const [u] = await db.query<any>(
     `select id, role, name, email, mobile from platform_users where id = $1 and status = 'active'`, [s.subject_id])
   if (!u) return null
+  // The master panel never works on a store's own address (login there refuses the master too).
+  if (u.role === 'master_admin' && (await storeHostOfRequest())) return null
   return { ...u, sessionHash: s.id_hash, stepUpAt: s.step_up_at }
 })
 
@@ -60,6 +63,7 @@ export function requireStepUp(user: PanelUser) {
 
 // ── page versions (redirect instead of JSON errors) ──
 export async function pageMaster(): Promise<PanelUser> {
+  if (await storeHostOfRequest()) notFound()
   const u = await getPanelUser()
   if (!u) redirect('/login')
   if (u.role !== 'master_admin') redirect('/admin')
@@ -68,7 +72,7 @@ export async function pageMaster(): Promise<PanelUser> {
 
 export async function pageAdmin(): Promise<PanelUser> {
   const u = await getPanelUser()
-  if (!u) redirect('/login')
+  if (!u) redirect(await panelLoginPath())
   if (u.role !== 'admin') redirect('/master')
   return u
 }

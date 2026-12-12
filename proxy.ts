@@ -5,7 +5,8 @@ import { NextResponse, type NextRequest } from 'next/server'
 // checks access itself. Kept free of shared modules on purpose (Next docs: proxy runs before routes).
 //
 //   app.localhost:3030          → panels (/login, /master/*, /admin/*)
-//   {slug}.localhost:3030       → that store's catalog (rewritten to /s/{host}/…)
+//   {slug}.localhost:3030       → that store's catalog (rewritten to /s/{host}/…),
+//                                 plus its seller panel at /admin (login: /admin/login)
 //   custom-domain.com           → same as a sub-domain store
 
 const APP_HOST = (process.env.APP_HOST ?? 'app.localhost:3030').toLowerCase()
@@ -67,6 +68,19 @@ export function proxy(req: NextRequest) {
   if (pathname.startsWith('/api/cron/') || pathname === '/api/health') return done(NextResponse.next({ request: { headers } }))
   // A store host
   if (pathname.startsWith('/_next/') || pathname.startsWith('/media/') || pathname.startsWith('/api/store/') || pathname === '/favicon.ico') {
+    return done(NextResponse.next({ request: { headers } }))
+  }
+  // The seller panel also opens on the store's own address: {slug}.domain/admin. Its login is
+  // /admin/login (/login there is the customers' login). The pages themselves only let the owner in;
+  // the master panel and its APIs stay on the panel host only.
+  if (pathname === '/admin/login') {
+    const url = req.nextUrl.clone()
+    url.pathname = '/login'
+    return done(NextResponse.rewrite(url, { request: { headers } }))
+  }
+  if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/api/admin/') ||
+      pathname === '/api/auth/login' || pathname === '/api/auth/login/verify' || pathname === '/api/auth/logout' ||
+      (isDev && pathname === '/dev/outbox')) {
     return done(NextResponse.next({ request: { headers } }))
   }
   if (pathname.startsWith('/api/') || pathname.startsWith('/s/') || pathname.startsWith('/master') || pathname.startsWith('/admin')) return notFound()
