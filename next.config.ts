@@ -6,8 +6,12 @@ const securityHeaders = [
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
-  { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
 ]
+// HTTPS-only header, except for a local build (app.localhost), which is plain http.
+const appHost = (process.env.APP_HOST ?? 'app.localhost:3030').toLowerCase()
+if (!/(^|\.)localhost(:\d+)?$|^127\.0\.0\.1(:\d+)?$/.test(appHost)) {
+  securityHeaders.push({ key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' })
+}
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,

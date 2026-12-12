@@ -10,7 +10,8 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 const APP_HOST = (process.env.APP_HOST ?? 'app.localhost:3030').toLowerCase()
 const PLATFORM = (process.env.PLATFORM_DOMAIN ?? 'localhost:3030').toLowerCase()
-const isDev = process.env.NODE_ENV !== 'production'
+// Same rule as lib/server/env.ts: `next start` on localhost is plain http, like dev.
+const isDev = process.env.NODE_ENV !== 'production' || /(^|\.)localhost(:\d+)?$|^127\.0\.0\.1(:\d+)?$/.test(APP_HOST)
 // Photos of Cloudflare R2 stores may come straight from the bucket's public address.
 // Photo uploads go from the browser straight to the R2 bucket.
 const R2_UPLOAD = process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : ''

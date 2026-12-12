@@ -67,7 +67,11 @@ function load() {
 }
 
 export const env = load()
-export const isDev = env.NODE_ENV !== 'production'
+/** The panels run on this machine (app.localhost:3030): a `next start` build here works like dev. */
+export const isLocal = /(^|\.)localhost(:\d+)?$|^127\.0\.0\.1(:\d+)?$/.test(env.APP_HOST.toLowerCase())
+// "Local mode": plain http, the dev inbox for codes, demo data in PGlite. True for `next dev`, and for
+// `next start` on localhost. A real deployment (APP_HOST = a real domain) is never local.
+export const isDev = env.NODE_ENV !== 'production' || isLocal
 
 /** "demo" → "demo.localhost:3030" */
 export const storeHost = (slug: string) => `${slug}.${env.PLATFORM_DOMAIN}`
