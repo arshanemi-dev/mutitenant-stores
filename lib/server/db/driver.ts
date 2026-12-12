@@ -56,6 +56,12 @@ export async function openPostgres(url: string): Promise<Db> {
     ...(local || u.searchParams.has('sslmode') ? {} : { ssl: 'require' as const }),
     max: 10,
     prepare: false, // Supabase transaction pooler does not keep prepared statements
+    // Supabase's pooler (Supavisor, port 6543) loses the answers to queries sent back-to-back on one
+    // connection ("pipelining") in transaction mode: the page hangs forever (seen live — the panel
+    // stuck after login, the database waiting in ClientRead). One query per connection at a time.
+    max_pipeline: 1,
+    // A query with no answer fails (QUERY_TIMEOUT) and the pool reconnects, instead of a page hanging.
+    query_timeout: 20,
     // Serverless (Vercel): a connection left idle is silently dropped by the network/pooler, and the
     // next page that reuses it hangs until TCP gives up. Close idle connections early, retire old
     // ones, and fail a bad connect fast so a fresh one is opened instead.
