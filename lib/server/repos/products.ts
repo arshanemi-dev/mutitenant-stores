@@ -5,9 +5,10 @@ import { audit } from '../security/limits'
 import { assertCanAddProducts, planUsage } from './subscriptions'
 import { indexNodes, leafNodes, priceRange, type TreeNode } from '@/lib/shared/priceTree'
 import type { ProductInput } from '@/lib/shared/schemas'
+import type { EditorInitial } from '@/app/admin/[store]/products/ProductEditor'
 import { slugify } from '@/lib/shared/text'
 import { sanitizeDescription } from '../security/sanitize'
-import { asFiles, deleteFiles, type StoredFile } from '../storage'
+import { deleteFiles, releaseImageObjects, type StoredFile } from '../storage'
 
 // Catalog (plans/08-product-catalog.md). Every function takes storeId first and filters by it.
 
@@ -79,11 +80,10 @@ async function writeTree(q: Queryable, storeId: string, productId: string, input
   let goneFiles: StoredFile[] = []
   if (goneGalleries.length) {
     const arr = `{${goneGalleries.join(',')}}`
-    goneFiles = asFiles(await q.query<{ provider: string; object_key: string }>(
-      `update storage_objects set status = 'deleted' where store_id = $1 and status = 'stored' and id in
-         (select unnest(storage_object_ids) from product_images where store_id = $1 and product_id = $3 and gallery_id = any($2::uuid[]))
-       returning provider, object_key`, [storeId, arr, productId]))
-    await q.query(`delete from product_images where store_id = $1 and product_id = $3 and gallery_id = any($2::uuid[])`, [storeId, arr, productId])
+    const gone = await q.query<{ storage_object_ids: string[] | string }>(
+      `delete from product_images where store_id = $1 and product_id = $3 and gallery_id = any($2::uuid[]) returning storage_object_ids`, [storeId, arr, productId])
+    // Files still used by a copied product stay (releaseImageObjects checks).
+    goneFiles = await releaseImageObjects(q, storeId, gone.map((r) => r.storage_object_ids))
   }
   if (removed.length) {
     await q.query(`delete from product_nodes where store_id = $1 and id = any($2::uuid[])`, [storeId, `{${removed.join(',')}}`])
@@ -141,6 +141,39 @@ function treeErrors(input: ProductInput) {
   if (Object.keys(errors).length) throw new ApiError(400, Object.values(errors)[0], 'tree', errors)
 }
 
+/**
+ * A product copied from another starts with the same photos: new product_images rows that point at
+ * the same stored files (no upload, no extra storage). Deleting a photo later only removes the files
+ * once no product uses them (releaseImageObjects). Returns how many photos were copied.
+ */
+async function copyPhotos(q: Queryable, storeId: string, productId: string, input: ProductInput): Promise<number> {
+  const { fromProductId, galleries } = input.copyPhotos!
+  const [src] = await q.query('select id from products where store_id = $1 and id = $2', [storeId, fromProductId])
+  if (!src) return 0 // not this store's product: copy nothing
+  // Where photos may go: each colour (first level) of the new product, or the product itself without options.
+  const colours = new Set(input.nodes.filter((n) => n.depth === 1).map((n) => n.id))
+  const used = new Set<string>()
+  let copied = 0
+  for (const g of galleries) {
+    const to = g.to === 'product' ? (input.levels.length ? null : productId) : colours.has(g.to) ? g.to : null
+    if (!to || used.has(to)) continue // colour removed before saving, or already filled
+    used.add(to)
+    const rows = await q.query(
+      `insert into product_images (store_id, product_id, gallery_id, storage_object_ids, variants, width, height, bytes, alt, position)
+       select store_id, $3, $4, storage_object_ids, variants, width, height, bytes, alt, position
+       from product_images where store_id = $1 and product_id = $2 and gallery_id = $5 and position < 5
+       returning id`, [storeId, fromProductId, productId, to, g.from])
+    copied += rows.length
+  }
+  return copied
+}
+
+/** Products a new product can be copied from (newest first). */
+export async function listCopySources(q: Queryable, storeId: string) {
+  return q.query<{ id: string; title: string; sku: string; status: string }>(
+    `select id, title, sku, status from products where store_id = $1 order by status = 'archived', updated_at desc limit 1000`, [storeId])
+}
+
 export async function createProduct(db: Db, storeId: string, input: ProductInput, actorId: string): Promise<string> {
   treeErrors(input)
   try {
@@ -152,7 +185,9 @@ export async function createProduct(db: Db, storeId: string, input: ProductInput
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce((select max(position) + 1 from products where store_id = $1), 0)) returning id`,
         productParams(storeId, input, slug))
       await writeTree(q, storeId, p.id, input, actorId, true)
-      await audit(q, { actorType: 'admin', actorId, storeId, action: 'product.create', targetType: 'product', targetId: p.id, after: { sku: input.sku, title: input.title } })
+      const copied = input.copyPhotos ? await copyPhotos(q, storeId, p.id, input) : 0
+      await audit(q, { actorType: 'admin', actorId, storeId, action: 'product.create', targetType: 'product', targetId: p.id,
+        after: { sku: input.sku, title: input.title, ...(input.copyPhotos ? { copiedFrom: input.copyPhotos.fromProductId, photos: copied } : {}) } })
       return p.id
     })
     return out
@@ -219,6 +254,17 @@ export async function getProductForEditor(q: Queryable, storeId: string, product
      from product_nodes where store_id = $1 and product_id = $2 order by depth, position`, [storeId, productId])
   const images = await listImages(q, storeId, productId)
   return { product: p, levels, nodes: nodes as TreeNode[], images }
+}
+
+/** The product editor's form data (edit page, and copying a product into a new one). */
+export function toEditorInitial(data: NonNullable<Awaited<ReturnType<typeof getProductForEditor>>>): EditorInitial {
+  const p = data.product
+  return {
+    id: p.id, updatedAt: new Date(p.updated_at).toISOString(), status: p.status, sku: p.sku, title: p.title, descriptionHtml: p.description_html, gstRate: Number(p.gst_rate),
+    hsn: p.hsn ?? '', unit: p.unit, minOrderQty: p.min_order_qty, basePricePaise: Number(p.base_price_paise), mrpPaise: p.mrp_paise == null ? null : Number(p.mrp_paise),
+    lowStockAt: p.low_stock_at, stock: p.stock == null ? null : Number(p.stock), levels: data.levels.map((l: any) => ({ name: l.name, kind: l.kind })),
+    nodes: data.nodes.map((n) => ({ ...n, pricePaise: n.pricePaise == null ? null : Number(n.pricePaise) })), images: data.images as EditorInitial['images'],
+  }
 }
 
 export async function listImages(q: Queryable, storeId: string, productId: string): Promise<ProductImage[]> {

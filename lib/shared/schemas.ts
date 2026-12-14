@@ -104,6 +104,15 @@ export const productSchema = z.object({
   nodes: z.array(nodeSchema).max(400),
   /** Stock of a product with no options (colours/sizes). null = not tracked. */
   stock: z.number().int().min(0).max(10_000_000).nullable().optional(),
+  /**
+   * New product copied from another: reuse that product's photos (same files, no upload).
+   * Each source gallery (a colour id, or the source product id) maps to a colour id of the new
+   * product, or 'product' for a product without options. Only used when creating.
+   */
+  copyPhotos: z.object({
+    fromProductId: z.uuid(),
+    galleries: z.array(z.object({ from: z.uuid(), to: z.union([z.uuid(), z.literal('product')]) })).max(100),
+  }).optional(),
 })
 export type ProductInput = z.infer<typeof productSchema>
 

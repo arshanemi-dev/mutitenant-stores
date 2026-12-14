@@ -23,7 +23,10 @@ export type EditorInitial = {
   basePricePaise: number | null; mrpPaise: number | null; lowStockAt: number; stock: number | null; levels: Level[]; nodes: TreeNode[]; images: GalleryImage[]
 }
 
-export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: string; initial: EditorInitial; storeUrl?: string | null }) {
+/** A new product copied from another: which photo galleries to reuse (see productSchema.copyPhotos). */
+export type CopyPhotos = { fromProductId: string; galleries: Array<{ from: string; to: string }> }
+
+export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { storeSlug: string; initial: EditorInitial; storeUrl?: string | null; copyPhotos?: CopyPhotos }) {
   const router = useRouter()
   const toast = useToast()
   const [info, setInfo] = useState({
@@ -37,7 +40,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
   const [images, setImages] = useState<GalleryImage[]>(initial.images)
   const [updatedAt, setUpdatedAt] = useState(initial.updatedAt)
   const [savedNodeIds, setSavedNodeIds] = useState(() => new Set(initial.nodes.map((n) => n.id)))
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(!!copyPhotos) // a filled-in copy is unsaved work
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -58,6 +61,10 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
   const [min, max] = useMemo(() => priceRange(nodes, basePaise), [nodes, basePaise])
   const leaves = levels.length ? leafNodes(nodes).filter((n) => n.depth === levels.length) : []
   const stock = leaves.reduce((s, n) => s + (n.stock ?? 0), 0)
+  // Copied photos follow their colour: a colour removed before saving drops its photos.
+  const colourIds = new Set(nodes.filter((n) => n.depth === 1).map((n) => n.id))
+  const keepGallery = (g: string) => (g === 'product' ? levels.length === 0 : colourIds.has(g))
+  const copiedPhotos = !initial.id && copyPhotos ? images.filter((i) => keepGallery(i.galleryId)) : []
 
   async function save() {
     const basePricePaise = toPaise(info.price)
@@ -68,13 +75,15 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
       unit: info.unit || 'pcs', minOrderQty: Number(info.minOrderQty) || 1, basePricePaise, mrpPaise: info.mrp ? toPaise(info.mrp) : null,
       lowStockAt: Number(info.lowStockAt) || 0, status: info.live ? 'active' : 'draft', levels, nodes: filled,
       stock: levels.length || info.stock.trim() === '' ? null : Math.max(0, Math.trunc(Number(info.stock) || 0)),
+      ...(!initial.id && copyPhotos ? { copyPhotos: { ...copyPhotos, galleries: copyPhotos.galleries.filter((g) => keepGallery(g.to)) } } : {}),
     }
     setBusy(true); setError(''); setErrors({})
     try {
       if (!initial.id) {
         const r = await api<{ id: string }>(`/api/admin/${storeSlug}/products`, { body: payload })
         setDirty(false)
-        toast.success('Product created', levels.length ? 'Now add photos for each colour.' : 'Now add photos.')
+        toast.success('Product created', copiedPhotos.length ? `${copiedPhotos.length} photo${copiedPhotos.length === 1 ? '' : 's'} copied. Change them any time.`
+          : levels.length ? 'Now add photos for each colour.' : 'Now add photos.')
         router.replace(`/admin/${storeSlug}/products/${r.id}`)
         return
       }
@@ -159,9 +168,30 @@ export function ProductEditor({ storeSlug, initial, storeUrl }: { storeSlug: str
               <div className="flex justify-between"><dt className="text-zinc-500">Price</dt><dd className="font-medium tabular-nums">{min === max ? formatINR(min) : `${formatINR(min)} – ${formatINR(max)}`}</dd></div>
               <div className="flex justify-between"><dt className="text-zinc-500">Sellable items</dt><dd className="font-medium tabular-nums">{levels.length ? leaves.length : 1}</dd></div>
               {levels.length > 0 && <div className="flex justify-between"><dt className="text-zinc-500">Total stock</dt><dd className="font-medium tabular-nums">{stock}</dd></div>}
-              <div className="flex justify-between"><dt className="text-zinc-500">Photos</dt><dd className="font-medium tabular-nums">{images.length}</dd></div>
+              <div className="flex justify-between"><dt className="text-zinc-500">Photos</dt><dd className="font-medium tabular-nums">{initial.id ? images.length : copiedPhotos.length}</dd></div>
             </dl>
           </Card>
+          {copiedPhotos.length > 0 && (
+            <Card>
+              <CardHeader title="Copied photos" description="Added when you create the product. Then change, add or delete them per colour." />
+              <CardBody className="space-y-3">
+                {[...new Set(copiedPhotos.map((i) => i.galleryId))].map((g) => {
+                  const name = g === 'product' ? null : nodes.find((n) => n.id === g)?.value
+                  return (
+                    <div key={g}>
+                      {name && <p className="mb-1.5 text-xs font-medium text-zinc-500">{name}</p>}
+                      <div className="flex flex-wrap gap-2">
+                        {copiedPhotos.filter((i) => i.galleryId === g).sort((a, b) => a.position - b.position).map((i) => (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img key={i.id} src={i.variants['400'] ?? Object.values(i.variants)[0]} alt={i.alt ?? ''} className="size-14 rounded-lg border border-zinc-200 object-cover" />
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
+              </CardBody>
+            </Card>
+          )}
         </div>
       </div>
       {!archived && (

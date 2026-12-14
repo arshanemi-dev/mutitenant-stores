@@ -222,12 +222,11 @@ export async function deleteProductImage(db: Db, storeId: string, imageId: strin
     const [img] = await q.query<{ gallery_id: string; storage_object_ids: string[] }>(
       'delete from product_images where store_id = $1 and id = $2 returning gallery_id, storage_object_ids', [storeId, imageId])
     if (!img) throw new ApiError(404, 'Photo not found')
-    const objs = await q.query<{ provider: string; object_key: string }>(
-      `update storage_objects set status = 'deleted' where store_id = $1 and id = any($2::uuid[]) returning provider, object_key`, [storeId, toPgUuids(img.storage_object_ids)])
+    const files = await releaseImageObjects(q, storeId, img.storage_object_ids)
     // Close the gap so positions stay 0..n-1 (the first photo is the cover).
     const rest = await q.query<{ id: string }>('select id from product_images where store_id = $1 and gallery_id = $2 order by position', [storeId, img.gallery_id])
     for (const [i, r] of rest.entries()) await q.query('update product_images set position = $2 where id = $1', [r.id, i])
-    return asFiles(objs)
+    return files
   })
   await deleteFiles(files)
 }
@@ -244,6 +243,23 @@ export async function reorderImages(db: Db, storeId: string, galleryId: string, 
 }
 
 const toPgUuids = (ids: string[] | string) => (Array.isArray(ids) ? `{${ids.join(',')}}` : ids)
+
+/**
+ * Photo files whose product_images rows were just deleted: mark them deleted and return them for
+ * removal from storage — unless another photo still uses them. A product copied from another
+ * shares the original's photo files, so deleting one copy must never break the other.
+ * Call AFTER deleting the product_images rows.
+ */
+export async function releaseImageObjects(q: Queryable, storeId: string, objectIds: Array<string[] | string> | string): Promise<StoredFile[]> {
+  const ids = ([] as string[]).concat(...(Array.isArray(objectIds) ? objectIds : [objectIds]).map((x) =>
+    Array.isArray(x) ? x : String(x).replace(/[{}]/g, '').split(',').filter(Boolean)))
+  if (!ids.length) return []
+  return asFiles(await q.query<{ provider: string; object_key: string }>(
+    `update storage_objects so set status = 'deleted'
+     where so.store_id = $1 and so.status = 'stored' and so.id = any($2::uuid[])
+       and not exists (select 1 from product_images pi where pi.store_id = $1 and so.id = any(pi.storage_object_ids))
+     returning so.provider, so.object_key`, [storeId, toPgUuids(ids)]))
+}
 
 // ── Logo ──────────────────────────────────────────────────────────────────────
 export async function saveLogo(db: Db, store: StoreRow, input: Buffer) {
