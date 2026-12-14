@@ -8,9 +8,9 @@ import { NextResponse, type NextRequest } from 'next/server'
 //   {slug}.localhost:3030       → that store's catalog (rewritten to /s/{host}/…),
 //                                 plus its seller panel at /admin (login: /admin/login)
 //   custom-domain.com           → same as a sub-domain store
+//   localhost:3030 (platform)   → the store that claimed it in Master → Domains, else the panel login
 
 const APP_HOST = (process.env.APP_HOST ?? 'app.localhost:3030').toLowerCase()
-const PLATFORM = (process.env.PLATFORM_DOMAIN ?? 'localhost:3030').toLowerCase()
 // Same rule as lib/server/env.ts: `next start` on localhost is plain http, like dev.
 const isDev = process.env.NODE_ENV !== 'production' || /(^|\.)localhost(:\d+)?$|^127\.0\.0\.1(:\d+)?$/.test(APP_HOST)
 // Photos of Cloudflare R2 stores may come straight from the bucket's public address.
@@ -57,12 +57,8 @@ export function proxy(req: NextRequest) {
     if (pathname === '/s' || pathname.startsWith('/s/')) return notFound()
     return done(NextResponse.next({ request: { headers } }))
   }
-  // The bare platform domain has no catalog: send people to the panel login.
-  if (host === PLATFORM || host === `www.${PLATFORM}`) {
-    const url = new URL(req.url)
-    url.host = APP_HOST
-    return NextResponse.redirect(url)
-  }
+  // The bare platform domain (blousekart.com / www.) is routed like a store host: it opens the store
+  // that claimed it in Master → Domains, and otherwise the store pages send people to the panel login.
   // Vercel runs the hourly job on the deployment's own *.vercel.app address, not APP_HOST. The route
   // itself refuses any call without CRON_SECRET.
   if (pathname.startsWith('/api/cron/') || pathname === '/api/health') return done(NextResponse.next({ request: { headers } }))

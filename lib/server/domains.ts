@@ -26,7 +26,9 @@ export function cleanDomain(raw: string): { host: string } | { error: string } {
   const host = raw.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/\.$/, '')
   if (!/^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) return { error: 'Enter a domain like shop.yourbrand.com' }
   const platform = env.PLATFORM_DOMAIN.toLowerCase().replace(/:\d+$/, '')
-  if (host === platform || host.endsWith(`.${platform}`)) return { error: `Domains on ${platform} are made by the platform. Use the seller's own domain.` }
+  // The platform's own bare domain (blousekart.com, or www.) may open ONE store — the platform's own
+  // shop. Other names on it ({slug}.blousekart.com, app.) belong to the platform.
+  if (host !== platform && host !== `www.${platform}` && host.endsWith(`.${platform}`)) return { error: `Names on ${platform} are made by the platform. Use ${platform} itself or the seller's own domain.` }
   if (/(^|\.)(vercel\.app|vercel-dns\.com|localhost)$/.test(host)) return { error: 'This domain can’t be used' }
   return { host }
 }

@@ -1,7 +1,8 @@
 import 'server-only'
 import { cache } from 'react'
-import { env } from '../env'
-import { getDb, type Queryable } from '../db'
+import { redirect } from 'next/navigation'
+import { appUrl, env } from '../env'
+import { getDb, pgArray, type Queryable } from '../db'
 import { normalizeTheme, type StoreTheme } from '@/lib/shared/theme'
 import { billSettingsSchema, checkoutSettingsSchema, type BillSettings, type StoreProfile } from '@/lib/shared/schemas'
 import { defaultPrefix } from '@/lib/shared/billNumber'
@@ -32,12 +33,22 @@ export async function getStoreById(id: string): Promise<StoreRow | null> {
   return s ?? null
 }
 
+/** blousekart.com or www.blousekart.com (the platform's own bare domain). */
+export const isPlatformRoot = (host: string) => {
+  const platform = env.PLATFORM_DOMAIN.toLowerCase()
+  const h = host.toLowerCase().trim()
+  return h === platform || h === `www.${platform}`
+}
+
 /** Host → store. Sub-domains of the platform domain, or an active custom domain. */
 export const resolveStoreByHost = cache(async (rawHost: string): Promise<StoreRow | null> => {
   const host = rawHost.toLowerCase().trim()
-  const suffix = `.${env.PLATFORM_DOMAIN.toLowerCase()}`
+  const platform = env.PLATFORM_DOMAIN.toLowerCase()
+  const suffix = `.${platform}`
   const db = await getDb()
-  if (host.endsWith(suffix)) {
+  // The bare platform domain and its www. open the store that claimed either one (Master → Domains).
+  const names = isPlatformRoot(host) ? [platform, `www.${platform}`] : [host]
+  if (names.length === 1 && host.endsWith(suffix)) {
     const slug = host.slice(0, -suffix.length)
     if (!slug || slug.includes('.')) return null
     const [s] = await db.query<StoreRow>(`select ${STORE_COLS} from stores where lower(slug) = $1`, [slug])
@@ -45,7 +56,7 @@ export const resolveStoreByHost = cache(async (rawHost: string): Promise<StoreRo
   }
   const [s] = await db.query<StoreRow>(
     `select ${STORE_COLS.split(', ').map((c) => `s.${c}`).join(', ')} from store_domains d join stores s on s.id = d.store_id
-     where lower(d.host) = $1 and d.status = 'active' and d.kind = 'custom'`, [host])
+     where lower(d.host) = any($1::text[]) and d.status = 'active' and d.kind = 'custom' order by d.is_primary desc limit 1`, [pgArray(names)])
   return s ?? null
 })
 
@@ -83,7 +94,11 @@ export async function getStoreSettings(q: Queryable, store: Pick<StoreRow, 'id' 
 /** Everything the storefront needs about a store, loaded once per request. */
 export const getStorefront = cache(async (host: string) => {
   const store = await resolveStoreByHost(host)
-  if (!store) return null
+  if (!store) {
+    // No store has claimed the bare platform domain: send people to the panel login, as before.
+    if (isPlatformRoot(host)) redirect(appUrl('/'))
+    return null
+  }
   const db = await getDb()
   const [settings, company] = await Promise.all([getStoreSettings(db, store), getCompany(db, store.admin_id)])
   return { store, settings, company: company!, host }
