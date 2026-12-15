@@ -11,6 +11,15 @@ const FOCUS = { top: 'object-top', center: 'object-center', bottom: 'object-bott
 export function StoreHero({ profile: p, name }: { profile: StoreProfile; name: string }) {
   if (p.heroShow === false) return null
   const img = p.heroImageUrl
+  // Photo only: shown whole at its own shape, no text and no dark shade.
+  if (img && p.heroText === false) {
+    return (
+      <section className="bg-st-surface">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={img} srcSet={p.heroImageSmallUrl ? `${p.heroImageSmallUrl} 1000w, ${img} 2000w` : undefined} sizes="100vw" alt={p.bannerTitle || name} fetchPriority="high" className="mx-auto block h-auto w-full max-w-[2000px]" />
+      </section>
+    )
+  }
   const points = p.heroPoints !== false
   return (
     <section className={cn('relative overflow-hidden', img ? 'bg-zinc-900 text-white' : 'bg-st-primary text-st-on-primary')}>

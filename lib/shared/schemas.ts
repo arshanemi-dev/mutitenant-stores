@@ -216,6 +216,7 @@ export const profileSchema = z.object({
   // Home page hero (the big banner on top). Missing = shown, like before these settings existed.
   heroShow: z.boolean().default(true),
   heroPoints: z.boolean().default(true), // the 3 lines: GST bill / OTP login / fast dispatch
+  heroText: z.boolean().default(true), // false + a photo = the photo alone, whole, no shade (banners with their own text)
   heroImageFocus: z.enum(['top', 'center', 'bottom']).default('center'), // which part of a tall photo stays in view
   contactWhatsapp: mobileField.optional().or(z.literal('').transform(() => undefined)),
   contactEmail: emailField.optional().or(z.literal('').transform(() => undefined)),

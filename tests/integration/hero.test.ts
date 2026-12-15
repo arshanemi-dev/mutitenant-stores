@@ -29,15 +29,16 @@ describe('home page hero', () => {
     const parsed = profilePatch({}) // old stores have no hero settings: defaults keep today's look
     expect(parsed.section === 'profile' && parsed.data.heroShow).toBe(true)
     expect(parsed.section === 'profile' && parsed.data.heroPoints).toBe(true)
+    expect(parsed.section === 'profile' && parsed.data.heroText).toBe(true)
   })
 
   it('saves show/hide and keeps the uploaded photo when the form is saved', async () => {
     await db.query(`insert into storage_objects (store_id, provider, object_key, bytes, kind, status) values ($1, 'local', 'h/x-2000.webp', 10, 'hero', 'stored')`, [store.id])
     await db.query(`update store_settings set profile = profile || '{"heroImageUrl":"/media/h/x-2000.webp","heroImageSmallUrl":"/media/h/x-1000.webp"}'::jsonb where store_id = $1`, [store.id])
 
-    await saveSettings(db, store, profilePatch({ bannerTitle: 'Festive sale', heroShow: false, heroPoints: false, heroImageFocus: 'top' }), ACTOR)
+    await saveSettings(db, store, profilePatch({ bannerTitle: 'Festive sale', heroShow: false, heroPoints: false, heroText: false, heroImageFocus: 'top' }), ACTOR)
     const { profile } = await getStoreSettings(db, store)
-    expect(profile).toMatchObject({ bannerTitle: 'Festive sale', heroShow: false, heroPoints: false, heroImageFocus: 'top', heroImageUrl: '/media/h/x-2000.webp', heroImageSmallUrl: '/media/h/x-1000.webp' })
+    expect(profile).toMatchObject({ bannerTitle: 'Festive sale', heroShow: false, heroPoints: false, heroText: false, heroImageFocus: 'top', heroImageUrl: '/media/h/x-2000.webp', heroImageSmallUrl: '/media/h/x-1000.webp' })
   })
 
   it('uploads a photo in 2 sizes that /media can serve, and replaces the old one', async () => {

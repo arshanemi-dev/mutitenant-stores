@@ -23,7 +23,7 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
   const toast = useToast()
   const f = useForm({
     storeName, displayName: profile.displayName ?? '', tagline: profile.tagline ?? '', about: profile.about ?? '', bannerTitle: profile.bannerTitle ?? '', bannerText: profile.bannerText ?? '',
-    heroShow: profile.heroShow !== false, heroPoints: profile.heroPoints !== false, heroImageFocus: (profile.heroImageFocus ?? 'center') as 'top' | 'center' | 'bottom',
+    heroShow: profile.heroShow !== false, heroPoints: profile.heroPoints !== false, heroText: profile.heroText !== false, heroImageFocus: (profile.heroImageFocus ?? 'center') as 'top' | 'center' | 'bottom',
     contactWhatsapp: profile.contactWhatsapp ?? '', contactEmail: profile.contactEmail ?? '',
   })
   async function save() {
@@ -106,7 +106,7 @@ function LogoCard({ storeSlug, base, url }: { storeSlug: string; base: string; u
   )
 }
 
-type HeroValues = { tagline: string; bannerTitle: string; bannerText: string; heroShow: boolean; heroPoints: boolean; heroImageFocus: 'top' | 'center' | 'bottom' }
+type HeroValues = { tagline: string; bannerTitle: string; bannerText: string; heroShow: boolean; heroPoints: boolean; heroText: boolean; heroImageFocus: 'top' | 'center' | 'bottom' }
 
 /** Home page hero: show/hide, photo (uploads at once), texts and highlight lines (saved with the form). Live preview on top. */
 function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }: {
@@ -132,6 +132,7 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
     catch (err) { toast.error('Could not remove', errorText(err)) } finally { setBusy(false) }
   }
   const focus = { top: 'object-top', center: 'object-center', bottom: 'object-bottom' }[v.heroImageFocus]
+  const photoOnly = !!imageUrl && !v.heroText // the photo alone, whole, no text or shade
 
   return (
     <Card>
@@ -142,6 +143,14 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
 
         {/* Preview: same look as the store, smaller. */}
         <div className={cn('relative overflow-hidden rounded-xl border border-zinc-200 transition', !v.heroShow && 'opacity-40 grayscale')}>
+          {photoOnly ? (
+            <div className="relative bg-zinc-100">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={imageUrl} alt="" className="block h-auto w-full" />
+              {busy && <div className="absolute inset-0 grid place-items-center bg-black/30"><Spinner className="size-6 text-white" /></div>}
+              {!v.heroShow && <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-700"><EyeOff className="size-3" /> Hidden</span>}
+            </div>
+          ) : (
           <div className={cn('relative flex min-h-44 flex-col justify-center p-5 sm:min-h-52 sm:p-7', imageUrl ? 'bg-zinc-900 text-white' : 'bg-indigo-600 text-white')}>
             {imageUrl && <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -161,6 +170,7 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
             </div>
             {!v.heroShow && <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-700"><EyeOff className="size-3" /> Hidden</span>}
           </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -170,7 +180,12 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
           <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(x) => upload(x.target.files?.[0])} />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        {imageUrl && (
+          <Switch checked={v.heroText} onChange={(x) => set('heroText', x)} label="Show text on the photo"
+            description={v.heroText ? 'Title, text and highlight lines on a dark shade.' : 'Only your photo, whole and sharp — no text, no shade. Good for banners with their own text.'} />
+        )}
+
+        {!photoOnly && <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Small line on top" value={v.tagline} onChange={(x) => set('tagline', x.target.value)} error={e('tagline')} fieldClassName="sm:col-span-2" placeholder="Wholesale kurtis and sarees since 1998" />
           <Input label="Title" value={v.bannerTitle} onChange={(x) => set('bannerTitle', x.target.value)} error={e('bannerTitle')} placeholder={`Welcome to ${name}`} />
           <Input label="Text" value={v.bannerText} onChange={(x) => set('bannerText', x.target.value)} error={e('bannerText')} placeholder="New festive collection is here" />
@@ -182,7 +197,7 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
           <div className={cn('flex items-end', !imageUrl && 'sm:col-span-2')}>
             <Switch checked={v.heroPoints} onChange={(x) => set('heroPoints', x)} label="Show the 3 highlight lines" description="GST bill · one-time code login · fast dispatch" />
           </div>
-        </div>
+        </div>}
         <p className="flex items-center gap-1.5 text-xs text-zinc-500"><Eye className="size-3.5" /> Show/hide, texts and position go live when you click Save.</p>
       </CardBody>
       <div className="flex items-center justify-end gap-3 border-t border-zinc-100 px-5 py-3">{footer}</div>
