@@ -22,12 +22,14 @@ const FALLBACK_A = '76.76.21.21'
 const FALLBACK_CNAME = 'cname.vercel-dns.com'
 
 /** "https://Shop.Seller.com/x" → "shop.seller.com", or an error message. */
-export function cleanDomain(raw: string): { host: string } | { error: string } {
+/** allowPlatformRoot: only the master may give the platform's own bare domain to a store. */
+export function cleanDomain(raw: string, allowPlatformRoot = true): { host: string } | { error: string } {
   const host = raw.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/\.$/, '')
   if (!/^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) return { error: 'Enter a domain like shop.yourbrand.com' }
   const platform = env.PLATFORM_DOMAIN.toLowerCase().replace(/:\d+$/, '')
   // The platform's own bare domain (blousekart.com, or www.) may open ONE store — the platform's own
   // shop. Other names on it ({slug}.blousekart.com, app.) belong to the platform.
+  if (!allowPlatformRoot && (host === platform || host === `www.${platform}`)) return { error: `${platform} belongs to the platform. Use your own domain, e.g. shop.yourbrand.com` }
   if (host !== platform && host !== `www.${platform}` && host.endsWith(`.${platform}`)) return { error: `Names on ${platform} are made by the platform. Use ${platform} itself or the seller's own domain.` }
   if (/(^|\.)(vercel\.app|vercel-dns\.com|localhost)$/.test(host)) return { error: 'This domain can’t be used' }
   return { host }
@@ -152,8 +154,13 @@ export async function checkDomain(db: Db, domainId: string): Promise<DomainRow> 
   return row
 }
 
-export async function addDomain(db: Db, storeId: string, raw: string, actorId: string) {
-  const c = cleanDomain(raw)
+export type DomainActor = { id: string; type: 'master' | 'admin' }
+const actorOf = (a: string | DomainActor): DomainActor => (typeof a === 'string' ? { id: a, type: 'master' } : a)
+
+/** A string actor = the master admin (as before); { type: 'admin' } = the store owner from their own panel. */
+export async function addDomain(db: Db, storeId: string, raw: string, by: string | DomainActor) {
+  const actor = actorOf(by)
+  const c = cleanDomain(raw, actor.type === 'master')
   if ('error' in c) throw new ApiError(400, c.error, 'bad_domain', { host: c.error })
   const [{ n }] = await db.query<{ n: number }>(`select count(*)::int as n from store_domains where store_id = $1 and kind = 'custom' and status <> 'removed'`, [storeId])
   if (n >= 5) throw new ApiError(400, 'A store can have up to 5 own domains')
@@ -165,28 +172,31 @@ export async function addDomain(db: Db, storeId: string, raw: string, actorId: s
     if (isUniqueViolation(e)) throw new ApiError(409, 'This domain is already used by a store', 'duplicate', { host: 'Already used' })
     throw e
   }
-  await audit(db, { actorType: 'master', actorId, storeId, action: 'domain.add', targetType: 'domain', targetId: row.id, after: { host: c.host } })
+  await audit(db, { actorType: actor.type, actorId: actor.id, storeId, action: 'domain.add', targetType: 'domain', targetId: row.id, after: { host: c.host } })
   return checkDomain(db, row.id)
 }
 
 /** The main address: used in links, bills and messages. Only an active domain can be main. */
-export async function setPrimaryDomain(db: Db, storeId: string, domainId: string, actorId: string) {
+export async function setPrimaryDomain(db: Db, storeId: string, domainId: string, by: string | DomainActor) {
+  const actor = actorOf(by)
   await db.tx(async (q) => {
     const [d] = await q.query<DomainRow>(`select * from store_domains where id = $1 and store_id = $2 and status <> 'removed'`, [domainId, storeId])
     if (!d) throw new ApiError(404, 'Domain not found')
     if (d.status !== 'active') throw new ApiError(400, 'Only a working (green) domain can be the main address')
     await q.query('update store_domains set is_primary = (id = $2) where store_id = $1 and status <> $3', [storeId, domainId, 'removed'])
-    await audit(q, { actorType: 'master', actorId, storeId, action: 'domain.primary', targetType: 'domain', targetId: domainId, after: { host: d.host } })
+    await audit(q, { actorType: actor.type, actorId: actor.id, storeId, action: 'domain.primary', targetType: 'domain', targetId: domainId, after: { host: d.host } })
   })
 }
 
-export async function removeDomain(db: Db, storeId: string, domainId: string, actorId: string) {
+export async function removeDomain(db: Db, storeId: string, domainId: string, by: string | DomainActor) {
+  const actor = actorOf(by)
   const [d] = await db.query<DomainRow>(`select * from store_domains where id = $1 and store_id = $2 and kind = 'custom' and status <> 'removed'`, [domainId, storeId])
   if (!d) throw new ApiError(404, 'Domain not found')
+  if (actor.type !== 'master' && rootTwin(d.host)) throw new ApiError(403, 'This domain was set by the platform. Ask the platform team to change it.')
   await db.tx(async (q) => {
     await q.query(`update store_domains set status = 'removed', is_primary = false where id = $1`, [d.id])
     if (d.is_primary) await q.query(`update store_domains set is_primary = true where store_id = $1 and kind = 'subdomain' and status = 'active'`, [storeId])
-    await audit(q, { actorType: 'master', actorId, storeId, action: 'domain.remove', targetType: 'domain', targetId: d.id, before: { host: d.host } })
+    await audit(q, { actorType: actor.type, actorId: actor.id, storeId, action: 'domain.remove', targetType: 'domain', targetId: d.id, before: { host: d.host } })
   })
   // The platform's own bare domain stays on Vercel (unclaimed, it sends visitors to the app).
   if (vercelConfigured() && !rootTwin(d.host)) {

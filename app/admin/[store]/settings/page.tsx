@@ -5,16 +5,19 @@ import { getCompany, getStoreSettings } from '@/lib/server/repos/stores'
 import { listManagers } from '@/lib/server/repos/settings'
 import { financialYear, formatBillNo } from '@/lib/shared/billNumber'
 import { cn } from '@/lib/shared/cn'
-import { PageHeader } from '@/components/ui/Card'
+import { Card, CardHeader, PageHeader } from '@/components/ui/Card'
 import { StoreInfoForm } from './StoreInfoForm'
 import { ThemeEditor } from './ThemeEditor'
 import { BillSettingsForm } from './BillSettingsForm'
 import { ManagersPanel } from './ManagersPanel'
+import { Domains } from '@/app/master/stores/[id]/Domains'
+import { listDomains, vercelConfigured } from '@/lib/server/domains'
+import { env } from '@/lib/server/env'
 
 export const metadata = { title: 'Settings' }
 
 const TABS = [
-  { key: 'store', label: 'Store details' }, { key: 'look', label: 'Theme & fonts' }, { key: 'bill', label: 'Bills' }, { key: 'managers', label: 'Seller managers' },
+  { key: 'store', label: 'Store details' }, { key: 'look', label: 'Theme & fonts' }, { key: 'bill', label: 'Bills' }, { key: 'domains', label: 'Domains' }, { key: 'managers', label: 'Seller managers' },
 ] as const
 
 export default async function SettingsPage({ params, searchParams }: { params: Promise<{ store: string }>; searchParams: Promise<{ tab?: string }> }) {
@@ -40,6 +43,16 @@ export default async function SettingsPage({ params, searchParams }: { params: P
       {tab === 'store' && <StoreInfoForm storeSlug={store.slug} storeName={store.name} profile={settings.profile} company={company!} />}
       {tab === 'look' && <ThemeEditor storeSlug={store.slug} theme={settings.theme} storeName={settings.profile.displayName || store.name} logoUrl={settings.profile.logoUrl} />}
       {tab === 'bill' && <BillSettingsForm storeSlug={store.slug} bill={settings.bill} hasGstin={!!company?.gstin} nextNo={formatBillNo(settings.bill.prefix, financialYear(new Date()), (counter?.last_seq ?? 0) + 1)} />}
+      {tab === 'domains' && (
+        <Card className="max-w-3xl">
+          <CardHeader title="Your domains" description={`Open your store on your own domain too, e.g. shop.yourbrand.com. Your ${env.PLATFORM_DOMAIN} address keeps working.`} />
+          <Domains storeId={store.id} apiUrl={`/api/admin/${store.slug}/domains`} seller platformRoot={env.PLATFORM_DOMAIN.toLowerCase().replace(/:\d+$/, '')} vercelAuto={vercelConfigured()}
+            domains={(await listDomains(db, store.id)).map((x) => ({
+              id: x.id, host: x.host, kind: x.kind, status: x.status, isPrimary: x.is_primary, records: x.verification?.records ?? [],
+              mode: x.verification?.mode ?? null, lastError: x.last_error, lastChecked: x.last_checked_at ? new Date(x.last_checked_at).toISOString() : null,
+            }))} />
+        </Card>
+      )}
       {tab === 'managers' && <ManagersPanel storeSlug={store.slug} managers={managers.map((m) => ({ ...m, verified_at: m.verified_at ? new Date(m.verified_at).toISOString() : null, last_sent_at: m.last_sent_at ? new Date(m.last_sent_at).toISOString() : null, created_at: new Date(m.created_at).toISOString() }))}
         admin={{ mobile: me?.mobile ?? null, verified: !!me?.mobile_verified_at }} />}
     </>

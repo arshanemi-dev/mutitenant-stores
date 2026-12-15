@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error
 import { openPglite, type Db } from '@/lib/server/db/driver'
 import { migrate } from '@/lib/server/db/migrate'
 import { seedDemoIfEmpty } from '@/lib/server/db/seed'
-import { addDomain, cleanDomain } from '@/lib/server/domains'
+import { addDomain, cleanDomain, removeDomain } from '@/lib/server/domains'
 import { getStorefront, resolveStoreByHost, type StoreRow } from '@/lib/server/repos/stores'
 
 let db: Db
@@ -57,5 +57,23 @@ describe('the platform’s bare domain', () => {
     const [{ id: other }] = await db.query<{ id: string }>(
       `insert into stores (admin_id, name, slug, status) values ($1, 'Other', 'other', 'active') returning id`, [store.admin_id])
     await expect(addDomain(db, other, 'blousekart.test', master)).rejects.toThrow(/already used/)
+  })
+
+  it('a store owner adds their own domain from their panel, but never the platform’s', async () => {
+    const owner = { id: store.admin_id, type: 'admin' as const }
+    expect(cleanDomain('blousekart.test', false)).toHaveProperty('error')
+    expect(cleanDomain('www.blousekart.test', false)).toHaveProperty('error')
+    await expect(addDomain(db, store.id, 'www.blousekart.test', owner)).rejects.toThrow(/belongs to the platform/)
+    const d = await addDomain(db, store.id, 'shop.sellerbrand.test', owner)
+    expect(d.status).toBe('active')
+    const [a] = await db.query<{ actor_type: string }>(`select actor_type from audit_log where action = 'domain.add' and target_id = $1`, [d.id])
+    expect(a.actor_type).toBe('admin')
+    await removeDomain(db, store.id, d.id, owner) // their own domain: fine
+  })
+
+  it('a store owner cannot remove the platform’s domain the master gave them', async () => {
+    const [root] = await db.query<{ id: string }>(`select id from store_domains where host = 'blousekart.test' and status = 'active'`)
+    await expect(removeDomain(db, store.id, root.id, { id: store.admin_id, type: 'admin' })).rejects.toThrow(/set by the platform/)
+    expect((await resolveStoreByHost('blousekart.test'))?.id).toBe(store.id)
   })
 })
