@@ -104,6 +104,70 @@ export function ColorGallery({ storeSlug, productId, galleryId, images, onChange
   )
 }
 
+/** A photo picked before its colour (or product) is saved: uploaded right after Create / Save. */
+export type PendingPhoto = { key: string; galleryId: string; file: File; url: string }
+
+/**
+ * Photos for a colour that is not saved yet (a new product, or a colour just added). They show at
+ * once and upload when the product is created/saved — no second save needed. `copied` are photos
+ * coming from "Copy from an existing product"; they come first, like on the server.
+ */
+export function PendingGallery({ galleryId, label, copied, photos, onAdd, onRemove }: {
+  galleryId: string; label: string; copied: GalleryImage[]; photos: PendingPhoto[]
+  onAdd: (photos: PendingPhoto[]) => void; onRemove: (key: string) => void
+}) {
+  const toast = useToast()
+  const input = useRef<HTMLInputElement>(null)
+  const free = MAX - copied.length - photos.length
+
+  function add(files: FileList | null) {
+    if (!files?.length) return
+    const ok = [...files].filter((f) => {
+      if (f.size <= MAX_BYTES) return true
+      toast.error(`${f.name} is too big`, 'Each photo can be at most 30 MB.')
+      return false
+    })
+    const picked = ok.slice(0, Math.max(0, free))
+    if (ok.length > picked.length) toast.info(`Only ${MAX} photos per colour`, `${ok.length - picked.length} photo(s) were skipped.`)
+    onAdd(picked.map((file) => ({ key: crypto.randomUUID(), galleryId, file, url: URL.createObjectURL(file) })))
+    if (input.current) input.current.value = ''
+  }
+
+  return (
+    <div>
+      <ul className="flex flex-wrap gap-3" aria-label={`Photos for ${label}`}>
+        {[...copied].sort((a, b) => a.position - b.position).map((img, i) => (
+          <li key={img.id} className="relative size-24 rounded-xl bg-zinc-100 ring-1 ring-zinc-200">
+            <img src={img.variants['400'] ?? Object.values(img.variants)[0]} alt={img.alt ?? ''} className="size-full rounded-xl object-cover" />
+            {i === 0 && <span className="absolute left-1.5 top-1.5 rounded-md bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">Cover</span>}
+            <span className="absolute bottom-1.5 left-1.5 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">Copied</span>
+          </li>
+        ))}
+        {photos.map((p, i) => (
+          <li key={p.key} className="group relative size-24 rounded-xl bg-zinc-100 ring-1 ring-indigo-200">
+            <img src={p.url} alt={p.file.name} className="size-full rounded-xl object-cover" />
+            {copied.length === 0 && i === 0 && <span className="absolute left-1.5 top-1.5 rounded-md bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">Cover</span>}
+            <button type="button" onClick={() => onRemove(p.key)} aria-label={`Remove ${p.file.name}`}
+              className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-md bg-white/90 text-zinc-700 shadow-sm hover:text-rose-600"><Trash2 className="size-3.5" /></button>
+          </li>
+        ))}
+        {free > 0 && (
+          <li>
+            <button type="button" onClick={() => input.current?.click()}
+              className="flex size-24 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-zinc-200 text-zinc-500 transition hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-600">
+              <ImagePlus className="size-5" />
+              <span className="text-[11px] font-medium">Add photo</span>
+              <span className="text-[10px] text-zinc-400">{copied.length + photos.length}/{MAX}</span>
+            </button>
+            <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif" multiple className="hidden" onChange={(e) => add(e.target.files)} />
+          </li>
+        )}
+      </ul>
+      <p className="mt-2 text-xs text-zinc-500">{photos.length ? 'These upload when you save. ' : ''}The first photo is the cover. JPG, PNG or WebP, up to 30 MB each.</p>
+    </div>
+  )
+}
+
 function Thumb({ img, index, cover, menuOpen, onMenu, onFirst, onLast, onDelete, isLast }: {
   img: GalleryImage; index: number; cover: boolean; menuOpen: boolean; onMenu: () => void; onFirst: () => void; onLast: () => void; onDelete: () => void; isLast: boolean
 }) {

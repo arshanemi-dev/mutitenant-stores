@@ -15,7 +15,8 @@ import { Input, Select, Textarea } from '@/components/ui/Field'
 import { Switch } from '@/components/ui/Switch'
 import { useToast } from '@/components/ui/Toast'
 import { fillSkus, VariantEditor, type Level } from './VariantEditor'
-import type { GalleryImage } from './ColorGallery'
+import type { GalleryImage, PendingPhoto } from './ColorGallery'
+import { uploadPhoto } from '@/lib/client/upload'
 
 export type EditorInitial = {
   id: string | null; updatedAt: string | null; status: 'draft' | 'active' | 'archived'
@@ -41,6 +42,11 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
   const [updatedAt, setUpdatedAt] = useState(initial.updatedAt)
   const [savedNodeIds, setSavedNodeIds] = useState(() => new Set(initial.nodes.map((n) => n.id)))
   const [dirty, setDirty] = useState(!!copyPhotos) // a filled-in copy is unsaved work
+  // Photos picked for colours not saved yet: they upload right after Create / Save.
+  const [pending, setPendingState] = useState<PendingPhoto[]>([])
+  // Existing product: photos upload/delete at once, but Save stays clickable so it never looks stuck.
+  const [photosSaved, setPhotosSaved] = useState(false)
+  const [progress, setProgress] = useState('')
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -49,6 +55,8 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
   const set = (k: keyof typeof info, v: string | boolean) => { setInfo((x) => ({ ...x, [k]: v })); setDirty(true); setErrors((e) => ({ ...e, [k]: '' })) }
   const setNodes = (fn: (n: TreeNode[]) => TreeNode[]) => { setNodesState(fn); setDirty(true) }
   const setLevelsDirty = (l: Level[]) => { setLevels(l); setDirty(true) }
+  const setPending = (fn: (p: PendingPhoto[]) => PendingPhoto[]) => { setPendingState(fn); setDirty(true) }
+  const setImagesSaved = (fn: (i: GalleryImage[]) => GalleryImage[]) => { setImages(fn); setPhotosSaved(true) }
 
   useEffect(() => {
     if (!dirty) return
@@ -65,6 +73,25 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
   const colourIds = new Set(nodes.filter((n) => n.depth === 1).map((n) => n.id))
   const keepGallery = (g: string) => (g === 'product' ? levels.length === 0 : colourIds.has(g))
   const copiedPhotos = !initial.id && copyPhotos ? images.filter((i) => keepGallery(i.galleryId)) : []
+  const toUpload = pending.filter((p) => keepGallery(p.galleryId)) // a colour removed before saving drops its photos
+
+  /** Uploads the waiting photos once their product/colours exist. Returns how many failed. */
+  async function uploadPending(productId: string, list: PendingPhoto[]) {
+    let failed = 0
+    for (const [i, p] of list.entries()) {
+      setProgress(`Uploading photos ${i + 1} of ${list.length}…`)
+      try {
+        await uploadPhoto(storeSlug, p.file, { kind: 'product_image', productId, galleryId: p.galleryId === 'product' ? productId : p.galleryId })
+      } catch (e) {
+        failed++
+        toast.error(`Could not upload ${p.file.name}`, errorText(e))
+      }
+    }
+    setProgress('')
+    for (const p of pending) URL.revokeObjectURL(p.url)
+    setPendingState([])
+    return failed
+  }
 
   async function save() {
     const basePricePaise = toPaise(info.price)
@@ -80,16 +107,27 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
     setBusy(true); setError(''); setErrors({})
     try {
       if (!initial.id) {
+        // One click: create, upload the photos picked, then back to the product list.
         const r = await api<{ id: string }>(`/api/admin/${storeSlug}/products`, { body: payload })
+        const sent = toUpload.length
+        const failed = await uploadPending(r.id, toUpload)
         setDirty(false)
-        toast.success('Product created', copiedPhotos.length ? `${copiedPhotos.length} photo${copiedPhotos.length === 1 ? '' : 's'} copied. Change them any time.`
-          : levels.length ? 'Now add photos for each colour.' : 'Now add photos.')
-        router.replace(`/admin/${storeSlug}/products/${r.id}`)
+        if (failed) {
+          toast.error('Product created, but some photos did not upload', 'Add them again on this page.')
+          router.replace(`/admin/${storeSlug}/products/${r.id}`)
+          return
+        }
+        const photos = copiedPhotos.length + sent
+        toast.success('Product created', photos ? `${photos} photo${photos === 1 ? '' : 's'} added.` : 'You can add photos any time from the product list.')
+        router.replace(`/admin/${storeSlug}/products`)
         return
       }
       const r = await api<{ updatedAt: string }>(`/api/admin/${storeSlug}/products/${initial.id}`, { method: 'PUT', body: payload })
       setNodesState(filled); setUpdatedAt(r.updatedAt); setSavedNodeIds(new Set(filled.map((n) => n.id))); setDirty(false)
-      toast.success('Product saved')
+      const failed = toUpload.length ? await uploadPending(initial.id, toUpload) : 0
+      setPhotosSaved(false)
+      if (failed) toast.error('Product saved, but some photos did not upload', 'Add them again below.')
+      else toast.success('Product saved')
       router.refresh()
     } catch (e) {
       setError(errorText(e)); setErrors(fieldErrors(e))
@@ -124,7 +162,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
             <CardHeader title="Options, prices and stock" description="Levels go from top to bottom, e.g. Color → Size. Leave a price empty to use the price above it." />
             <CardBody>
               <VariantEditor levels={levels} setLevels={setLevelsDirty} nodes={nodes} setNodes={setNodes} basePricePaise={basePaise} productSku={info.sku}
-                storeSlug={storeSlug} productId={initial.id} savedNodeIds={savedNodeIds} images={images} setImages={setImages} />
+                storeSlug={storeSlug} productId={initial.id} savedNodeIds={savedNodeIds} images={images} setImages={setImagesSaved} pending={pending} setPending={setPending} />
               {errors.nodes && <p className="mt-3 text-sm font-medium text-rose-600">{errors.nodes}</p>}
             </CardBody>
           </Card>
@@ -168,39 +206,18 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
               <div className="flex justify-between"><dt className="text-zinc-500">Price</dt><dd className="font-medium tabular-nums">{min === max ? formatINR(min) : `${formatINR(min)} – ${formatINR(max)}`}</dd></div>
               <div className="flex justify-between"><dt className="text-zinc-500">Sellable items</dt><dd className="font-medium tabular-nums">{levels.length ? leaves.length : 1}</dd></div>
               {levels.length > 0 && <div className="flex justify-between"><dt className="text-zinc-500">Total stock</dt><dd className="font-medium tabular-nums">{stock}</dd></div>}
-              <div className="flex justify-between"><dt className="text-zinc-500">Photos</dt><dd className="font-medium tabular-nums">{initial.id ? images.length : copiedPhotos.length}</dd></div>
+              <div className="flex justify-between"><dt className="text-zinc-500">Photos</dt><dd className="font-medium tabular-nums">{(initial.id ? images.length : copiedPhotos.length) + toUpload.length}</dd></div>
             </dl>
           </Card>
-          {copiedPhotos.length > 0 && (
-            <Card>
-              <CardHeader title="Copied photos" description="Added when you create the product. Then change, add or delete them per colour." />
-              <CardBody className="space-y-3">
-                {[...new Set(copiedPhotos.map((i) => i.galleryId))].map((g) => {
-                  const name = g === 'product' ? null : nodes.find((n) => n.id === g)?.value
-                  return (
-                    <div key={g}>
-                      {name && <p className="mb-1.5 text-xs font-medium text-zinc-500">{name}</p>}
-                      <div className="flex flex-wrap gap-2">
-                        {copiedPhotos.filter((i) => i.galleryId === g).sort((a, b) => a.position - b.position).map((i) => (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img key={i.id} src={i.variants['400'] ?? Object.values(i.variants)[0]} alt={i.alt ?? ''} className="size-14 rounded-lg border border-zinc-200 object-cover" />
-                        ))}
-                      </div>
-                    </div>
-                  )
-                })}
-              </CardBody>
-            </Card>
-          )}
         </div>
       </div>
       {!archived && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/90 backdrop-blur lg:left-64">
           <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-            <p className={cn('truncate text-sm', error ? 'font-medium text-rose-600' : 'text-zinc-500')}>{error || (dirty ? 'You have unsaved changes' : initial.id ? 'All changes saved' : 'New product')}</p>
+            <p className={cn('truncate text-sm', error ? 'font-medium text-rose-600' : 'text-zinc-500')}>{error || progress || (dirty ? 'You have unsaved changes' : photosSaved ? 'Photos saved' : initial.id ? 'All changes saved' : 'New product')}</p>
             <div className="flex gap-2">
               <Button variant="outline" href={`/admin/${storeSlug}/products`}>Back</Button>
-              <Button loading={busy} onClick={save} icon={<Save className="size-4" />} disabled={!dirty && !!initial.id}>{initial.id ? 'Save' : 'Create product'}</Button>
+              <Button loading={busy} onClick={save} icon={<Save className="size-4" />} disabled={!dirty && !photosSaved && !!initial.id}>{initial.id ? 'Save' : 'Create product'}</Button>
             </div>
           </div>
         </div>

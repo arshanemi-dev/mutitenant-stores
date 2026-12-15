@@ -1,13 +1,13 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, ImageOff, Layers, Plus, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Layers, Plus, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/shared/cn'
 import { formatINR, paiseToInput, toPaise } from '@/lib/shared/money'
 import { autoSku, effectivePrice, indexNodes, type TreeNode } from '@/lib/shared/priceTree'
 import { Button } from '@/components/ui/Button'
 import { Switch } from '@/components/ui/Switch'
-import { ColorGallery, type GalleryImage } from './ColorGallery'
+import { ColorGallery, PendingGallery, type GalleryImage, type PendingPhoto } from './ColorGallery'
 
 export type Level = { name: string; kind: 'color' | 'size' | 'other' }
 const KIND_FOR_DEPTH: Level['kind'][] = ['color', 'size', 'other']
@@ -34,11 +34,19 @@ export function fillSkus(nodes: TreeNode[], productSku: string, depth: number): 
   })
 }
 
-export function VariantEditor({ levels, setLevels, nodes, setNodes, basePricePaise, productSku, storeSlug, productId, savedNodeIds, images, setImages }: {
+export function VariantEditor({ levels, setLevels, nodes, setNodes, basePricePaise, productSku, storeSlug, productId, savedNodeIds, images, setImages, pending, setPending }: {
   levels: Level[]; setLevels: (l: Level[]) => void; nodes: TreeNode[]; setNodes: (fn: (n: TreeNode[]) => TreeNode[]) => void
   basePricePaise: number; productSku: string; storeSlug: string; productId: string | null; savedNodeIds: Set<string>
   images: GalleryImage[]; setImages: (fn: (i: GalleryImage[]) => GalleryImage[]) => void
+  /** Photos picked for colours not saved yet; they upload on Create / Save. */
+  pending: PendingPhoto[]; setPending: (fn: (p: PendingPhoto[]) => PendingPhoto[]) => void
 }) {
+  // Not saved yet (new product, or a colour just added): pick photos now, they upload on save.
+  const pendingGallery = (galleryId: string, label: string) => (
+    <PendingGallery galleryId={galleryId} label={label} copied={images.filter((i) => i.galleryId === galleryId)} photos={pending.filter((p) => p.galleryId === galleryId)}
+      onAdd={(add) => setPending((all) => [...all, ...add])}
+      onRemove={(key) => setPending((all) => all.filter((p) => { if (p.key === key) URL.revokeObjectURL(p.url); return p.key !== key }))} />
+  )
   const [newLevelValues, setNewLevelValues] = useState('')
   const [addingLevel, setAddingLevel] = useState(false)
   const { byId, children } = indexNodes(nodes)
@@ -160,7 +168,7 @@ export function VariantEditor({ levels, setLevels, nodes, setNodes, basePricePai
           This is a simple product with one price. Add a level for colours or sizes, each with its own price, SKU and stock.
           {productId ? (
             <div className="mt-4"><ColorGallery storeSlug={storeSlug} productId={productId} galleryId={productId} label="product" images={images.filter((i) => i.galleryId === productId)} onChange={(next) => setImages((all) => [...all.filter((i) => i.galleryId !== productId), ...next])} /></div>
-          ) : <p className="mt-3 flex items-center gap-2 text-xs"><ImageOff className="size-4" /> Save the product to add photos.</p>}
+          ) : <div className="mt-4">{pendingGallery('product', 'product')}</div>}
         </div>
       ) : (
         <>
@@ -194,7 +202,7 @@ export function VariantEditor({ levels, setLevels, nodes, setNodes, basePricePai
                     {saved ? (
                       <ColorGallery storeSlug={storeSlug} productId={productId!} galleryId={root.id} label={root.value}
                         images={images.filter((i) => i.galleryId === root.id)} onChange={(next) => setImages((all) => [...all.filter((i) => i.galleryId !== root.id), ...next])} />
-                    ) : <p className="flex items-center gap-2 text-xs text-zinc-500"><ImageOff className="size-4" /> Save the product to add photos for {root.value || 'this value'}.</p>}
+                    ) : pendingGallery(root.id, root.value || 'this value')}
                   </div>
                   {depth >= 2 && (
                     <div className="border-t border-zinc-100">
