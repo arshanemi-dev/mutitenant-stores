@@ -146,7 +146,7 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
           {photoOnly ? (
             <div className="relative bg-zinc-100">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={imageUrl} alt="" className="block h-auto w-full" />
+              <img src={imageUrl} alt="" className={cn('block h-auto max-h-52 w-full object-cover', focus)} />
               {busy && <div className="absolute inset-0 grid place-items-center bg-black/30"><Spinner className="size-6 text-white" /></div>}
               {!v.heroShow && <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-700"><EyeOff className="size-3" /> Hidden</span>}
             </div>
@@ -182,7 +182,12 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
 
         {imageUrl && (
           <Switch checked={v.heroText} onChange={(x) => set('heroText', x)} label="Show text on the photo"
-            description={v.heroText ? 'Title, text and highlight lines on a dark shade.' : 'Only your photo, whole and sharp — no text, no shade. Good for banners with their own text.'} />
+            description={v.heroText ? 'Title, text and highlight lines on a dark shade.' : 'Only your photo, sharp — no text, no shade. Good for banners with their own text. Height is capped so products stay near the top.'} />
+        )}
+        {photoOnly && (
+          <Select label="Photo position" value={v.heroImageFocus} onChange={(x) => set('heroImageFocus', x.target.value)} hint="If the photo is taller than the banner, this part stays in view" fieldClassName="sm:max-w-xs">
+            <option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option>
+          </Select>
         )}
 
         {!photoOnly && <div className="grid gap-4 sm:grid-cols-2">

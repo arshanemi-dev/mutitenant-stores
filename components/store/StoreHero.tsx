@@ -3,6 +3,8 @@ import { cn } from '@/lib/shared/cn'
 import type { StoreProfile } from '@/lib/shared/schemas'
 
 const FOCUS = { top: 'object-top', center: 'object-center', bottom: 'object-bottom' } as const
+/** Photo-only hero: height cap per screen size, so products always start near the top. */
+export const HERO_MAX = 'max-h-[260px] sm:max-h-[380px] lg:max-h-[480px]'
 
 /**
  * Home page banner. Settings → Store details → Hero: show/hide, photo, texts, the 3 highlight lines.
@@ -11,12 +13,13 @@ const FOCUS = { top: 'object-top', center: 'object-center', bottom: 'object-bott
 export function StoreHero({ profile: p, name }: { profile: StoreProfile; name: string }) {
   if (p.heroShow === false) return null
   const img = p.heroImageUrl
-  // Photo only: shown whole at its own shape, no text and no dark shade.
+  // Photo only: no text, no dark shade. Full width at its own shape, but never taller than HERO_MAX —
+  // a taller photo is trimmed to fit, keeping the part chosen in "Photo position".
   if (img && p.heroText === false) {
     return (
       <section className="bg-st-surface">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={img} srcSet={p.heroImageSmallUrl ? `${p.heroImageSmallUrl} 1000w, ${img} 2000w` : undefined} sizes="100vw" alt={p.bannerTitle || name} fetchPriority="high" className="mx-auto block h-auto w-full max-w-[2000px]" />
+        <img src={img} srcSet={p.heroImageSmallUrl ? `${p.heroImageSmallUrl} 1000w, ${img} 2000w` : undefined} sizes="100vw" alt={p.bannerTitle || name} fetchPriority="high" className={cn('mx-auto block h-auto w-full max-w-[2000px] object-cover', HERO_MAX, FOCUS[p.heroImageFocus ?? 'center'])} />
       </section>
     )
   }
