@@ -340,7 +340,8 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
           'isActive', n.is_active, 'position', n.position, 'colorHex', n.color_hex, 'stock', n.stock, 'sku', n.sku)), '[]') from product_nodes n where n.product_id = p.id) as nodes,
        (select coalesce(json_agg(json_build_object('galleryId', i.gallery_id, 'position', i.position, 'variants', i.variants) order by i.position), '[]')
           from product_images i where i.product_id = p.id) as images,
-       (select coalesce(json_agg(pc.category_id), '[]') from product_categories pc where pc.product_id = p.id) as cats
+       (select coalesce(json_agg(pc.category_id), '[]') from product_categories pc where pc.product_id = p.id) as cats,
+       (select coalesce(json_agg(l.depth), '[]') from product_levels l where l.product_id = p.id and l.kind = 'size') as size_depths
      from visible p where true ${search}`, params)
   const cards = rows.map((r) => {
     const nodes = (typeof r.nodes === 'string' ? JSON.parse(r.nodes) : r.nodes) as TreeNode[]
@@ -351,9 +352,11 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
     const cover = images.filter((i) => i.galleryId === coverGallery).sort((a, b) => a.position - b.position)[0] ?? images[0]
     const [min, max] = priceRange(nodes, r.base_price_paise)
     const inStock = nodes.length === 0 || leafNodes(nodes).some((n) => n.isActive && (n.stock ?? 0) > 0)
+    const sizeDepths = (typeof r.size_depths === 'string' ? JSON.parse(r.size_depths) : r.size_depths) as number[]
+    const sizes = [...new Set(nodes.filter((n) => n.isActive && sizeDepths.includes(n.depth)).map((n) => n.value.trim()))]
     return { id: r.id, slug: r.slug, title: r.title, priceMin: min, priceMax: max, mrpPaise: r.mrp_paise, image: cover?.variants?.['1000'] ?? null,
       colors: firstLevel.filter((n) => n.colorHex).map((n) => ({ value: n.value, hex: n.colorHex! })), inStock, createdAt: r.created_at,
-      categoryIds: (typeof r.cats === 'string' ? JSON.parse(r.cats) : r.cats) as string[] }
+      categoryIds: (typeof r.cats === 'string' ? JSON.parse(r.cats) : r.cats) as string[], sizes }
   })
   if (o.sort === 'price_asc') cards.sort((a, b) => a.priceMin - b.priceMin)
   else if (o.sort === 'price_desc') cards.sort((a, b) => b.priceMax - a.priceMax)
@@ -379,6 +382,7 @@ export type QuickProduct = {
   basePricePaise: number; mrpPaise: number | null; gstRate: number; hsn: string | null; unit: string; minOrderQty: number; stock: number | null
   levels: Array<{ name: string; kind: string }>; nodes: TreeNode[]
   images: Array<{ id: string; galleryId: string; position: number; variants: Record<string, string>; alt: string | null }>
+  categoryIds: string[]
 }
 
 const htmlText = (html: string) => html.replace(/<\/(p|li|h3|h4)>/gi, ' ').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')
@@ -393,7 +397,8 @@ export async function listStoreCatalog(q: Queryable, storeId: string, o: { searc
   if (o.categoryIds?.length) { params.push(pgArray(o.categoryIds)); where += ` and exists (select 1 from product_categories pc where pc.product_id = visible.id and pc.category_id = any($${params.length}::uuid[]))` }
   const products = await q.query<any>(
     `with visible as (select * from products where store_id = $1 and status = 'active' order by position desc, created_at desc limit $2)
-     select id, slug, title, sku, description_html, base_price_paise, mrp_paise, gst_rate, hsn, unit, min_order_qty, stock, position, created_at from visible where ${where}
+     select id, slug, title, sku, description_html, base_price_paise, mrp_paise, gst_rate, hsn, unit, min_order_qty, stock, position, created_at,
+       (select coalesce(json_agg(pc.category_id), '[]') from product_categories pc where pc.product_id = visible.id) as cats from visible where ${where}
      order by position desc, created_at desc`, params)
   if (!products.length) return []
   const ids = `{${products.map((p) => p.id).join(',')}}`
@@ -419,6 +424,7 @@ export async function listStoreCatalog(q: Queryable, storeId: string, o: { searc
     nodes: (N.get(p.id) ?? []).map((n) => ({ id: n.id, parentId: n.parentId, depth: n.depth, value: n.value, colorHex: n.colorHex, sku: n.sku, isActive: n.isActive, position: n.position,
       pricePaise: n.pricePaise == null ? null : Number(n.pricePaise), stock: n.stock == null ? null : Number(n.stock) })),
     images: (I.get(p.id) ?? []).map((i) => ({ id: i.id, galleryId: i.galleryId, position: i.position, variants: i.variants, alt: i.alt })),
+    categoryIds: (typeof p.cats === 'string' ? JSON.parse(p.cats) : p.cats) as string[],
   }))
   if (o.sort === 'price_asc' || o.sort === 'price_desc') {
     const low = (p: QuickProduct) => priceRange(p.nodes, p.basePricePaise)[0]

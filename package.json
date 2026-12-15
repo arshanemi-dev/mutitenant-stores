@@ -13,6 +13,8 @@
     "db:reset": "node scripts/reset-dev-db.mjs",
     "db:sql": "node scripts/build-supabase-sql.mjs",
     "setup:accounts": "node --env-file=.env.setup.local scripts/setup-accounts.mjs",
+    "password:set": "node --env-file=.env.setup.local scripts/set-password.mjs",
+    "password:set:local": "node scripts/set-password.mjs --local",
     "domain:map": "node --env-file=.env.vercel.local scripts/map-domain.mjs",
     "r2:cors": "node --env-file=.env.vercel.local scripts/r2-cors.mjs",
     "catalog:blousekart": "node --env-file=.env.vercel.local scripts/blousekart-catalog.mjs"
