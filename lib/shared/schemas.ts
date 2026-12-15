@@ -213,10 +213,14 @@ export const profileSchema = z.object({
   about: optionalText(2000),
   bannerTitle: optionalText(80),
   bannerText: optionalText(200),
+  // Home page hero (the big banner on top). Missing = shown, like before these settings existed.
+  heroShow: z.boolean().default(true),
+  heroPoints: z.boolean().default(true), // the 3 lines: GST bill / OTP login / fast dispatch
+  heroImageFocus: z.enum(['top', 'center', 'bottom']).default('center'), // which part of a tall photo stays in view
   contactWhatsapp: mobileField.optional().or(z.literal('').transform(() => undefined)),
   contactEmail: emailField.optional().or(z.literal('').transform(() => undefined)),
 })
-export type StoreProfile = z.infer<typeof profileSchema> & { logoUrl?: string; logoObjectIds?: string[] }
+export type StoreProfile = Partial<z.infer<typeof profileSchema>> & { logoUrl?: string; logoObjectIds?: string[]; heroImageUrl?: string; heroImageSmallUrl?: string }
 
 export const checkoutSettingsSchema = z.object({ allowBackorder: z.boolean().default(false) })
 

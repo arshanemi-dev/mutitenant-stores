@@ -4,7 +4,7 @@ import { ApiError } from '../api'
 import type { Db, Queryable } from '../db'
 import { lockStore } from '../repos/subscriptions'
 import type { StoreRow } from '../repos/stores'
-import { asFiles, deleteFiles, fileFromUrl, fileUrl, getFile, imageKey, logoKey, presignUpload, providerForStore, putFile, rawKey, type Provider, type StoredFile } from './providers'
+import { asFiles, deleteFiles, fileFromUrl, fileUrl, getFile, heroKey, imageKey, logoKey, presignUpload, providerForStore, putFile, rawKey, type Provider, type StoredFile } from './providers'
 
 // Files (plans/12-storage-and-quotas.md). Every stored file is a row in storage_objects, so a
 // store's usage is one SUM. Where a NEW file goes follows the store's storage setting from the
@@ -57,7 +57,7 @@ async function checkGallery(q: Queryable, storeId: string, productId: string, ga
 }
 
 // ── Upload: ticket → PUT bytes (processed at once) ──────────────────────────────
-export type UploadKind = 'product_image' | 'logo'
+export type UploadKind = 'product_image' | 'logo' | 'hero'
 
 export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: UploadKind; productId?: string; galleryId?: string; bytes: number; contentType: string }) {
   if (t.bytes <= 0 || t.bytes > MAX_UPLOAD_BYTES) throw new ApiError(413, 'Each photo can be at most 30 MB')
@@ -167,6 +167,7 @@ async function finishUpload(db: Db, store: StoreRow, t: { id: string; meta: any 
   const ticketId = t.id
   try {
     if (t.meta.kind === 'logo') return { logo: await saveLogo(db, store, raw) }
+    if (t.meta.kind === 'hero') return { hero: await saveHero(db, store, raw) }
     return { image: await saveProductImage(db, store, { productId: t.meta.productId, galleryId: t.meta.galleryId, input: raw, ticketId }) }
   } finally {
     await db.query(`update storage_objects set status = 'deleted' where id = $1`, [ticketId])
@@ -295,6 +296,56 @@ export async function removeLogo(db: Db, storeId: string) {
   const old = await db.tx(async (q) => {
     const prev = await q.query<{ provider: string; object_key: string }>(`update storage_objects set status = 'deleted' where store_id = $1 and kind = 'logo' and status = 'stored' returning provider, object_key`, [storeId])
     await q.query(`update store_settings set profile = profile - 'logoUrl' where store_id = $1`, [storeId])
+    return asFiles(prev)
+  })
+  await deleteFiles(old)
+}
+
+// ── Hero (home page banner) ───────────────────────────────────────────────────
+const HERO_WIDTHS = [1000, 2000] as const
+
+/** Wide banner photo for the store home page: 1000 px for phones, 2000 px for big screens. Replaces the old one. */
+export async function saveHero(db: Db, store: StoreRow, input: Buffer) {
+  const variants = await toWebpVariants(input, HERO_WIDTHS)
+  const id = crypto.randomUUID()
+  const provider = providerForStore(store)
+  const files: StoredFile[] = variants.map((v) => ({ provider, key: heroKey(provider, store, id, v.width) }))
+  try {
+    await Promise.all(variants.map((v, i) => putFile(files[i], v.data)))
+  } catch (e) {
+    console.error('[storage] hero upload failed', provider, e)
+    await deleteFiles(files)
+    throw new ApiError(502, 'Could not save the photo to storage. Please try again.')
+  }
+  const [small, large] = await Promise.all(files.map((f) => fileUrl(f)))
+  const total = variants.reduce((s, v) => s + v.data.byteLength, 0)
+  const old = await db.tx(async (q) => {
+    await lockStore(q, store.id)
+    assertQuota(await storageUsage(q, store), total)
+    const ids: string[] = []
+    for (const [i, f] of files.entries()) {
+      const [obj] = await q.query<{ id: string }>(
+        `insert into storage_objects (store_id, provider, object_key, bytes, kind, status) values ($1, $2, $3, $4, 'hero', 'stored') returning id`,
+        [store.id, provider, f.key, variants[i].data.byteLength])
+      ids.push(obj.id)
+    }
+    const prev = await q.query<{ provider: string; object_key: string }>(
+      `update storage_objects set status = 'deleted' where store_id = $1 and kind = 'hero' and status = 'stored' and not (id = any($2::uuid[])) returning provider, object_key`,
+      [store.id, `{${ids.join(',')}}`])
+    const patch = JSON.stringify({ heroImageUrl: large, heroImageSmallUrl: small })
+    await q.query(
+      `insert into store_settings (store_id, profile) values ($1, $2::jsonb)
+       on conflict (store_id) do update set profile = store_settings.profile || $2::jsonb`, [store.id, patch])
+    return asFiles(prev)
+  }).catch(async (e) => { await deleteFiles(files); throw e })
+  await deleteFiles(old)
+  return { url: large, smallUrl: small }
+}
+
+export async function removeHero(db: Db, storeId: string) {
+  const old = await db.tx(async (q) => {
+    const prev = await q.query<{ provider: string; object_key: string }>(`update storage_objects set status = 'deleted' where store_id = $1 and kind = 'hero' and status = 'stored' returning provider, object_key`, [storeId])
+    await q.query(`update store_settings set profile = profile - 'heroImageUrl' - 'heroImageSmallUrl' where store_id = $1`, [storeId])
     return asFiles(prev)
   })
   await deleteFiles(old)

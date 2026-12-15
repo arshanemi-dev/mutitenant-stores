@@ -6,7 +6,7 @@ import { api, ApiClientError } from './api'
  * Uploads one photo: ask for a ticket → PUT the file (straight to R2, or to this app) → finish.
  * The Content-Type sent must match the ticket (it is part of the R2 signature).
  */
-export async function uploadPhoto<T = any>(storeSlug: string, file: File, ticket: { kind: 'product_image' | 'logo'; productId?: string; galleryId?: string }): Promise<T> {
+export async function uploadPhoto<T = any>(storeSlug: string, file: File, ticket: { kind: 'product_image' | 'logo' | 'hero'; productId?: string; galleryId?: string }): Promise<T> {
   const contentType = file.type || 'image/jpeg'
   const t = await api<{ uploadUrl: string; confirmUrl: string | null }>(`/api/admin/${storeSlug}/uploads`, { body: { ...ticket, bytes: file.size, contentType } })
   let res: Response

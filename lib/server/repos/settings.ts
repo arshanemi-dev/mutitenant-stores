@@ -27,9 +27,10 @@ export async function saveSettings(db: Db, store: StoreRow, patch: SettingsPatch
     if (patch.section === 'profile') {
       const { storeName, ...profile } = patch.data
       await q.query('update stores set name = $2 where id = $1', [store.id, storeName])
-      // Keep the logo: it is saved by the upload, not by this form.
+      // Keep the logo and hero photo: they are saved by their uploads, not by this form.
       const [row] = await q.query<{ profile: any }>('select profile from store_settings where store_id = $1', [store.id])
-      data = { ...profile, ...(row?.profile?.logoUrl ? { logoUrl: row.profile.logoUrl } : {}) }
+      const keep = Object.fromEntries(['logoUrl', 'heroImageUrl', 'heroImageSmallUrl'].filter((k) => row?.profile?.[k]).map((k) => [k, row.profile[k]]))
+      data = { ...profile, ...keep }
     }
     await q.query(
       `insert into store_settings (store_id, ${col}) values ($1, $2::jsonb)

@@ -15,6 +15,7 @@ import { Input, Select, Textarea } from '@/components/ui/Field'
 import { Switch } from '@/components/ui/Switch'
 import { useToast } from '@/components/ui/Toast'
 import { fillSkus, VariantEditor, type Level } from './VariantEditor'
+import { DeleteProducts } from './DeleteProducts'
 import type { GalleryImage, PendingPhoto } from './ColorGallery'
 import { uploadPhoto } from '@/lib/client/upload'
 
@@ -135,6 +136,13 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
     } finally { setBusy(false) }
   }
 
+  /** After a delete: unsaved edits no longer matter, back to the list. */
+  function leave() {
+    setDirty(false)
+    router.replace(`/admin/${storeSlug}/products`)
+    router.refresh()
+  }
+
   async function setArchived(next: boolean) {
     setBusy(true)
     try {
@@ -175,6 +183,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
                 <div className="space-y-3 text-sm text-zinc-600">
                   <p>This product is archived, so it is hidden from your store and does not count in your plan.</p>
                   <Button full variant="outline" loading={busy} icon={<ArchiveRestore className="size-4" />} onClick={() => setArchived(false)}>Restore product</Button>
+                  {initial.id && <DeleteProducts storeSlug={storeSlug} ids={[initial.id]} names={[info.title || info.sku]} onDone={leave} />}
                 </div>
               ) : (
                 <>
@@ -182,6 +191,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
                   {initial.id && <div className="flex gap-2 border-t border-zinc-100 pt-4">
                     {storeUrl && <Button size="sm" variant="ghost" href={storeUrl} icon={<Eye className="size-4" />}>View in store</Button>}
                     <Button size="sm" variant="ghost" className="ml-auto text-zinc-500" icon={<Archive className="size-4" />} onClick={() => setArchived(true)}>Archive</Button>
+                    <DeleteProducts storeSlug={storeSlug} ids={[initial.id]} names={[info.title || info.sku]} onArchive={() => setArchived(true)} onDone={leave} />
                   </div>}
                 </>
               )}

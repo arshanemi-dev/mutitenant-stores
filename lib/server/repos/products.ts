@@ -245,6 +245,25 @@ export async function setArchived(db: Db, storeId: string, ids: string[], archiv
   })
 }
 
+/**
+ * Deletes products for good: options, photos and wishlist entries go with them (cascade). Past orders
+ * keep their own copy of title/SKU/price, so bills and history stay intact. Photo files shared with a
+ * copied product are kept (releaseImageObjects).
+ */
+export async function deleteProducts(db: Db, storeId: string, ids: string[], actorId: string) {
+  const { gone, files } = await db.tx(async (q) => {
+    const photos = await q.query<{ storage_object_ids: string[] | string }>(
+      'select storage_object_ids from product_images where store_id = $1 and product_id = any($2::uuid[])', [storeId, pgArray(ids)])
+    const gone = await q.query<{ id: string; sku: string; title: string }>(
+      'delete from products where store_id = $1 and id = any($2::uuid[]) returning id, sku, title', [storeId, pgArray(ids)])
+    const files: StoredFile[] = gone.length ? await releaseImageObjects(q, storeId, photos.map((p) => p.storage_object_ids)) : []
+    if (gone.length) await audit(q, { actorType: 'admin', actorId, storeId, action: 'product.delete', before: { products: gone } })
+    return { gone, files }
+  })
+  await deleteFiles(files)
+  return { changed: gone.length, skipped: ids.length - gone.length }
+}
+
 export async function getProductForEditor(q: Queryable, storeId: string, productId: string) {
   const [p] = await q.query<any>('select * from products where store_id = $1 and id = $2', [storeId, productId])
   if (!p) return null

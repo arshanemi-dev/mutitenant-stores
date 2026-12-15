@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { PackageSearch, Search, ShieldCheck, Truck, FileText } from 'lucide-react'
+import { PackageSearch, Search } from 'lucide-react'
 import { notFound } from 'next/navigation'
 import { getDb } from '@/lib/server/db'
 import { getStorefront, isOpenForOrders } from '@/lib/server/repos/stores'
@@ -8,6 +8,7 @@ import { planUsage } from '@/lib/server/repos/subscriptions'
 import { ProductCard } from '@/components/store/ProductCard'
 import { StoreClosed } from '@/components/store/StoreClosed'
 import { QuickProductCard } from '@/components/store/QuickProductCard'
+import { StoreHero } from '@/components/store/StoreHero'
 
 export default async function StoreHome({ params, searchParams }: { params: Promise<{ site: string }>; searchParams: Promise<{ q?: string; sort?: string }> }) {
   const sf = await getStorefront(decodeURIComponent((await params).site))
@@ -26,22 +27,7 @@ export default async function StoreHome({ params, searchParams }: { params: Prom
   const p = sf.settings.profile
   return (
     <>
-      {!q && (
-        <section className="relative overflow-hidden bg-st-primary text-st-on-primary">
-          <div className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:radial-gradient(currentColor_1px,transparent_1px)] [background-size:18px_18px]" />
-          <div className="pointer-events-none absolute -right-24 -top-24 size-96 rounded-full bg-st-accent/30 blur-3xl" />
-          <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16">
-            {p.tagline && <p className="text-xs font-semibold uppercase tracking-[0.18em] opacity-80">{p.tagline}</p>}
-            <h1 className="mt-3 max-w-2xl text-3xl font-bold leading-tight tracking-tight sm:text-5xl">{p.bannerTitle || `Welcome to ${name}`}</h1>
-            <p className="mt-4 max-w-xl text-base opacity-90 sm:text-lg">{p.bannerText || 'Browse the catalog, add to cart and get your GST bill on WhatsApp.'}</p>
-            <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm opacity-90">
-              <span className="inline-flex items-center gap-2"><FileText className="size-4" /> GST bill with every order</span>
-              <span className="inline-flex items-center gap-2"><ShieldCheck className="size-4" /> Login with a one-time code</span>
-              <span className="inline-flex items-center gap-2"><Truck className="size-4" /> Fast dispatch</span>
-            </div>
-          </div>
-        </section>
-      )}
+      {!q && <StoreHero profile={p} name={name} />}
       <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-xl font-bold tracking-tight">{q ? `Results for “${q}”` : 'All products'} <span className="ml-1 text-sm font-medium text-st-muted">{count}</span></h2>

@@ -2,14 +2,16 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Building2, ImagePlus, Lock, Trash2 } from 'lucide-react'
+import { Building2, Eye, EyeOff, FileText, ImagePlus, Lock, ShieldCheck, Trash2, Truck } from 'lucide-react'
 import { api, errorText } from '@/lib/client/api'
 import { uploadPhoto } from '@/lib/client/upload'
 import { useForm } from '@/lib/client/useForm'
 import { stateName } from '@/lib/shared/gstin'
 import { Button } from '@/components/ui/Button'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
-import { Input, Textarea } from '@/components/ui/Field'
+import { Input, Select, Textarea } from '@/components/ui/Field'
+import { Switch } from '@/components/ui/Switch'
+import { cn } from '@/lib/shared/cn'
 import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
 import type { Company } from '@/lib/server/repos/stores'
@@ -19,6 +21,7 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
   const toast = useToast()
   const f = useForm({
     storeName, displayName: profile.displayName ?? '', tagline: profile.tagline ?? '', about: profile.about ?? '', bannerTitle: profile.bannerTitle ?? '', bannerText: profile.bannerText ?? '',
+    heroShow: profile.heroShow !== false, heroPoints: profile.heroPoints !== false, heroImageFocus: (profile.heroImageFocus ?? 'center') as 'top' | 'center' | 'bottom',
     contactWhatsapp: profile.contactWhatsapp ?? '', contactEmail: profile.contactEmail ?? '',
   })
   async function save() {
@@ -34,9 +37,6 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
           <CardBody className="grid gap-4 sm:grid-cols-2">
             <Input label="Store name" value={f.values.storeName} onChange={(x) => f.set('storeName', x.target.value)} error={e('storeName')} required />
             <Input label="Name on the store (optional)" value={f.values.displayName} onChange={(x) => f.set('displayName', x.target.value)} error={e('displayName')} hint="If different from the store name" />
-            <Input label="Tagline" value={f.values.tagline} onChange={(x) => f.set('tagline', x.target.value)} error={e('tagline')} fieldClassName="sm:col-span-2" placeholder="Wholesale kurtis and sarees since 1998" />
-            <Input label="Banner title" value={f.values.bannerTitle} onChange={(x) => f.set('bannerTitle', x.target.value)} error={e('bannerTitle')} />
-            <Input label="Banner text" value={f.values.bannerText} onChange={(x) => f.set('bannerText', x.target.value)} error={e('bannerText')} />
             <Textarea label="About your company" rows={4} value={f.values.about} onChange={(x) => f.set('about', x.target.value)} error={e('about')} fieldClassName="sm:col-span-2" hint="Shown on the Company page." />
             <Input label="WhatsApp for customers" value={f.values.contactWhatsapp} onChange={(x) => f.set('contactWhatsapp', x.target.value)} error={e('contactWhatsapp')} prefix="+91" inputMode="tel" />
             <Input label="Email for customers" type="email" value={f.values.contactEmail} onChange={(x) => f.set('contactEmail', x.target.value)} error={e('contactEmail')} />
@@ -46,6 +46,11 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
             <Button loading={f.busy} onClick={save} disabled={!f.dirty}>Save</Button>
           </div>
         </Card>
+        <HeroCard storeSlug={storeSlug} name={f.values.displayName || f.values.storeName} imageUrl={profile.heroImageUrl} canUpload={!hideLogo}
+          values={f.values} set={f.set} e={e} footer={<>
+            {f.error && <p className="mr-auto text-sm text-rose-600">{f.error}</p>}
+            <Button loading={f.busy} onClick={save} disabled={!f.dirty}>Save</Button>
+          </>} />
       </div>
       <div className="space-y-6">
         {!hideLogo && <LogoCard storeSlug={storeSlug} url={profile.logoUrl} />}
@@ -95,6 +100,92 @@ function LogoCard({ storeSlug, url }: { storeSlug: string; url?: string }) {
           <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
         </div>
       </CardBody>
+    </Card>
+  )
+}
+
+type HeroValues = { tagline: string; bannerTitle: string; bannerText: string; heroShow: boolean; heroPoints: boolean; heroImageFocus: 'top' | 'center' | 'bottom' }
+
+/** Home page hero: show/hide, photo (uploads at once), texts and highlight lines (saved with the form). Live preview on top. */
+function HeroCard({ storeSlug, name, imageUrl, canUpload, values: v, set, e, footer }: {
+  storeSlug: string; name: string; imageUrl?: string; canUpload: boolean
+  values: HeroValues; set: (k: any, v: any) => void; e: (k: string) => string | undefined; footer: React.ReactNode
+}) {
+  const router = useRouter()
+  const toast = useToast()
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  async function upload(file?: File) {
+    if (!file) return
+    if (file.size > 30 * 1024 * 1024) { toast.error('The photo is too big', 'Use a file under 30 MB.'); return }
+    setBusy(true)
+    try {
+      await uploadPhoto(storeSlug, file, { kind: 'hero' })
+      toast.success('Hero photo updated', 'It is live on your store now.'); router.refresh()
+    } catch (err) { toast.error('Could not upload the photo', errorText(err)) } finally { setBusy(false); if (input.current) input.current.value = '' }
+  }
+  async function remove() {
+    setBusy(true)
+    try { await api(`/api/admin/${storeSlug}/hero`, { method: 'DELETE' }); toast.success('Hero photo removed'); router.refresh() }
+    catch (err) { toast.error('Could not remove', errorText(err)) } finally { setBusy(false) }
+  }
+  const focus = { top: 'object-top', center: 'object-center', bottom: 'object-bottom' }[v.heroImageFocus]
+
+  return (
+    <Card>
+      <CardHeader title="Home page hero" description="The big banner at the top of your store’s home page." />
+      <CardBody className="space-y-5">
+        <Switch checked={v.heroShow} onChange={(x) => set('heroShow', x)} label={v.heroShow ? 'Shown on the home page' : 'Hidden'}
+          description={v.heroShow ? 'Customers see it above your products.' : 'Your products start right at the top.'} />
+
+        {/* Preview: same look as the store, smaller. */}
+        <div className={cn('relative overflow-hidden rounded-xl border border-zinc-200 transition', !v.heroShow && 'opacity-40 grayscale')}>
+          <div className={cn('relative flex min-h-44 flex-col justify-center p-5 sm:min-h-52 sm:p-7', imageUrl ? 'bg-zinc-900 text-white' : 'bg-indigo-600 text-white')}>
+            {imageUrl && <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={imageUrl} alt="" className={cn('absolute inset-0 size-full object-cover', focus)} />
+              <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/45 to-black/10" />
+            </>}
+            {busy && <div className="absolute inset-0 grid place-items-center bg-black/30"><Spinner className="size-6 text-white" /></div>}
+            <div className="relative">
+              {v.tagline && <p className="text-[10px] font-semibold uppercase tracking-[0.18em] opacity-80">{v.tagline}</p>}
+              <p className="mt-1.5 max-w-md text-xl font-bold leading-tight sm:text-2xl">{v.bannerTitle || `Welcome to ${name}`}</p>
+              <p className="mt-2 max-w-sm text-xs opacity-90 sm:text-sm">{v.bannerText || 'Browse the catalog, add to cart and get your GST bill on WhatsApp.'}</p>
+              {v.heroPoints && <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] opacity-90">
+                <span className="inline-flex items-center gap-1"><FileText className="size-3" /> GST bill with every order</span>
+                <span className="inline-flex items-center gap-1"><ShieldCheck className="size-3" /> Login with a one-time code</span>
+                <span className="inline-flex items-center gap-1"><Truck className="size-3" /> Fast dispatch</span>
+              </div>}
+            </div>
+            {!v.heroShow && <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-700"><EyeOff className="size-3" /> Hidden</span>}
+          </div>
+        </div>
+
+        {canUpload && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" icon={<ImagePlus className="size-4" />} onClick={() => input.current?.click()} disabled={busy}>{imageUrl ? 'Change photo' : 'Add photo'}</Button>
+            {imageUrl && <Button size="sm" variant="ghost" className="text-rose-600" icon={<Trash2 className="size-4" />} onClick={remove} disabled={busy}>Remove photo</Button>}
+            <p className="w-full text-xs text-zinc-500">Wide photos work best (e.g. 2000 × 800). Without a photo, your theme colour is used. The photo is saved at once.</p>
+            <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(x) => upload(x.target.files?.[0])} />
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Small line on top" value={v.tagline} onChange={(x) => set('tagline', x.target.value)} error={e('tagline')} fieldClassName="sm:col-span-2" placeholder="Wholesale kurtis and sarees since 1998" />
+          <Input label="Title" value={v.bannerTitle} onChange={(x) => set('bannerTitle', x.target.value)} error={e('bannerTitle')} placeholder={`Welcome to ${name}`} />
+          <Input label="Text" value={v.bannerText} onChange={(x) => set('bannerText', x.target.value)} error={e('bannerText')} placeholder="New festive collection is here" />
+          {imageUrl && (
+            <Select label="Photo position" value={v.heroImageFocus} onChange={(x) => set('heroImageFocus', x.target.value)} hint="Which part stays in view on small screens">
+              <option value="top">Top</option><option value="center">Middle</option><option value="bottom">Bottom</option>
+            </Select>
+          )}
+          <div className={cn('flex items-end', !imageUrl && 'sm:col-span-2')}>
+            <Switch checked={v.heroPoints} onChange={(x) => set('heroPoints', x)} label="Show the 3 highlight lines" description="GST bill · one-time code login · fast dispatch" />
+          </div>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs text-zinc-500"><Eye className="size-3.5" /> Show/hide, texts and position go live when you click Save.</p>
+      </CardBody>
+      <div className="flex items-center justify-end gap-3 border-t border-zinc-100 px-5 py-3">{footer}</div>
     </Card>
   )
 }

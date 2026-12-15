@@ -6,6 +6,7 @@
 -- Migrations inside, in order:
 --   • platform/0001_platform.sql
 --   • platform/0002_own_storage.sql
+--   • platform/0003_hero_image.sql
 --   • store/0001_store.sql
 --   • store/0002_quotes_inventory.sql
 --   • store/0003_lock_data_api.sql
@@ -334,6 +335,26 @@ alter table stores add constraint stores_storage_mode_check check (storage_mode 
 $m_platform_0002_own_storage_sql$;
   insert into _platform_migrations (version, checksum) values ('platform/0002_own_storage.sql', '33acf9a252fc00ff884f5dac0a3fb02da979d9aaf0e964fe276efe2a851f261c');
   raise notice 'applied platform/0002_own_storage.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- platform/0003_hero_image.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'platform/0003_hero_image.sql') then
+    raise notice 'skip platform/0003_hero_image.sql (already applied)';
+    return;
+  end if;
+  execute $m_platform_0003_hero_image_sql$
+-- Store home page hero: the seller can upload a wide banner photo (Settings → Store details → Hero).
+-- Its files are counted in the store's storage like logos and product photos.
+alter table storage_objects drop constraint if exists storage_objects_kind_check;
+alter table storage_objects add constraint storage_objects_kind_check
+  check (kind in ('product_image', 'logo', 'hero', 'favicon', 'signature', 'raw_upload'));
+$m_platform_0003_hero_image_sql$;
+  insert into _platform_migrations (version, checksum) values ('platform/0003_hero_image.sql', '16259d38781f4ee8072f9767551fe5c2155d509f7fd647ced2242c76bef87e6f');
+  raise notice 'applied platform/0003_hero_image.sql';
 end $outer$;
 
 -- ─────────────────────────────────────────────────────────────────────────────

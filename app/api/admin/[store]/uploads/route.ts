@@ -5,7 +5,7 @@ import { createUploadTicket } from '@/lib/server/storage'
 import { rateLimit } from '@/lib/server/security/limits'
 
 const schema = z.object({
-  kind: z.enum(['product_image', 'logo']), productId: z.uuid().optional(), galleryId: z.uuid().optional(),
+  kind: z.enum(['product_image', 'logo', 'hero']), productId: z.uuid().optional(), galleryId: z.uuid().optional(),
   bytes: z.number().int().min(1), contentType: z.string().max(60),
 })
 

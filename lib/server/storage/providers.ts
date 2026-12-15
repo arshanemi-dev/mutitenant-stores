@@ -40,15 +40,20 @@ export function imageKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin
   return provider === 'r2' ? `${store.admin_id}/${store.id}/images/${imageId}-${width}.webp` : `p/${store.id}/${imageId}-${width}.webp`
 }
 
+export function heroKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin_id'>, id: string, width: number) {
+  if (provider === 'supabase') return `${store.id}/hero/${id}-${width}.webp`
+  return provider === 'r2' ? `${store.admin_id}/${store.id}/hero/${id}-${width}.webp` : `h/${store.id}/${id}-${width}.webp`
+}
+
 export function logoKey(provider: Provider, store: Pick<StoreRow, 'id' | 'admin_id'>, id: string) {
   if (provider === 'supabase') return `${store.id}/logo/${id}-512.webp`
   return provider === 'r2' ? `${store.admin_id}/${store.id}/logo/${id}-512.webp` : `l/${store.id}/${id}-512.webp`
 }
 
 /** Only keys this app makes are ever served or read back. */
-export const LOCAL_KEY = /^(p|l)\/[0-9a-f-]{36}\/[0-9a-f-]{36}-\d{3,4}\.webp$/
-export const R2_KEY = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(images|logo)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
-export const SUPABASE_KEY = /^[0-9a-f-]{36}\/(images|logo)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+export const LOCAL_KEY = /^(p|l|h)\/[0-9a-f-]{36}\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+export const R2_KEY = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(images|logo|hero)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
+export const SUPABASE_KEY = /^[0-9a-f-]{36}\/(images|logo|hero)\/[0-9a-f-]{36}-\d{3,4}\.webp$/
 /** Where the browser puts the original upload before it is processed. */
 export const rawKey = (provider: Provider, storeId: string, id: string) => (provider === 'supabase' ? `${storeId}/raw/${id}` : `raw/${storeId}/${id}`)
 const storeOf = (key: string) => key.split('/')[0]

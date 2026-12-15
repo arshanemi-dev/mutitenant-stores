@@ -11,6 +11,7 @@ import { Badge, StatusBadge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { useToast } from '@/components/ui/Toast'
 import { Table, Td, Th, Tr } from '@/components/ui/Table'
+import { DeleteProducts } from './DeleteProducts'
 
 type Row = { id: string; sku: string; title: string; status: string; archivedReason: string | null; thumb: string | null; stock: number; variants: number; priceMin: number; priceMax: number; colors: string[]; lowStockAt: number; updatedAt: string }
 
@@ -38,6 +39,8 @@ export function ProductTable({ storeSlug, rows }: { storeSlug: string; rows: Row
             {archived
               ? <Button size="sm" variant="outline" loading={busy} icon={<ArchiveRestore className="size-4" />} onClick={() => bulk('restore')}>Restore</Button>
               : <Button size="sm" variant="outline" loading={busy} icon={<Archive className="size-4" />} onClick={() => bulk('archive')}>Archive</Button>}
+            <DeleteProducts storeSlug={storeSlug} ids={sel} names={rows.filter((r) => sel.includes(r.id)).map((r) => `${r.title} (${r.sku})`)}
+              onArchive={archived ? undefined : () => bulk('archive')} onDone={() => { setSel([]); router.refresh() }} />
             <Button size="sm" variant="ghost" onClick={() => setSel([])}>Clear</Button>
           </div>
         </div>
