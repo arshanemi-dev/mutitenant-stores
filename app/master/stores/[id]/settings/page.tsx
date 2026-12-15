@@ -33,7 +33,7 @@ export default async function MasterStoreSettings({ params, searchParams }: { pa
         ))}
       </nav>
       {tab === 'look' && <ThemeEditor storeSlug={store.slug} theme={settings.theme} storeName={settings.profile.displayName || store.name} logoUrl={settings.profile.logoUrl} saveUrl={saveUrl} />}
-      {tab === 'store' && <StoreInfoForm storeSlug={store.slug} storeName={store.name} profile={settings.profile} company={company!} saveUrl={saveUrl} hideLogo />}
+      {tab === 'store' && <StoreInfoForm storeSlug={store.slug} storeName={store.name} profile={settings.profile} company={company!} saveUrl={saveUrl} apiBase={`/api/master/stores/${id}`} />}
       {tab === 'bill' && <BillSettingsForm storeSlug={store.slug} bill={settings.bill} hasGstin={!!company?.gstin} nextNo={await suggestInvoiceNo(db, store.id, settings.bill.prefix)} saveUrl={saveUrl} />}
     </>
   )

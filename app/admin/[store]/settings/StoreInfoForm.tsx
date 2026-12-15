@@ -16,7 +16,9 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
 import type { Company } from '@/lib/server/repos/stores'
 
-export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl, hideLogo }: { storeSlug: string; storeName: string; profile: Record<string, any>; company: Company; saveUrl?: string; hideLogo?: boolean }) {
+/** apiBase: the panel the photos are uploaded through — the seller's (/api/admin/{slug}) or the master's (/api/master/stores/{id}). */
+export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl, apiBase }: { storeSlug: string; storeName: string; profile: Record<string, any>; company: Company; saveUrl?: string; apiBase?: string }) {
+  const base = apiBase ?? `/api/admin/${storeSlug}`
   const router = useRouter()
   const toast = useToast()
   const f = useForm({
@@ -46,14 +48,14 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
             <Button loading={f.busy} onClick={save} disabled={!f.dirty}>Save</Button>
           </div>
         </Card>
-        <HeroCard storeSlug={storeSlug} name={f.values.displayName || f.values.storeName} imageUrl={profile.heroImageUrl} canUpload={!hideLogo}
+        <HeroCard storeSlug={storeSlug} name={f.values.displayName || f.values.storeName} imageUrl={profile.heroImageUrl} base={base}
           values={f.values} set={f.set} e={e} footer={<>
             {f.error && <p className="mr-auto text-sm text-rose-600">{f.error}</p>}
             <Button loading={f.busy} onClick={save} disabled={!f.dirty}>Save</Button>
           </>} />
       </div>
       <div className="space-y-6">
-        {!hideLogo && <LogoCard storeSlug={storeSlug} url={profile.logoUrl} />}
+        <LogoCard storeSlug={storeSlug} base={base} url={profile.logoUrl} />
         <Card>
           <CardHeader title={<span className="inline-flex items-center gap-2"><Building2 className="size-4 text-zinc-400" /> Company on bills</span>} description="Set by the platform team. Ask them to change it." />
           <CardBody className="space-y-1 text-sm text-zinc-700">
@@ -69,7 +71,7 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
   )
 }
 
-function LogoCard({ storeSlug, url }: { storeSlug: string; url?: string }) {
+function LogoCard({ storeSlug, base, url }: { storeSlug: string; base: string; url?: string }) {
   const router = useRouter()
   const toast = useToast()
   const input = useRef<HTMLInputElement>(null)
@@ -79,13 +81,13 @@ function LogoCard({ storeSlug, url }: { storeSlug: string; url?: string }) {
     if (file.size > 30 * 1024 * 1024) { toast.error('The logo is too big', 'Use a file under 30 MB.'); return }
     setBusy(true)
     try {
-      await uploadPhoto(storeSlug, file, { kind: 'logo' })
+      await uploadPhoto(storeSlug, file, { kind: 'logo' }, `${base}/uploads`)
       toast.success('Logo updated'); router.refresh()
     } catch (e) { toast.error('Could not upload the logo', errorText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
     setBusy(true)
-    try { await api(`/api/admin/${storeSlug}/logo`, { method: 'DELETE' }); toast.success('Logo removed'); router.refresh() } catch (e) { toast.error('Could not remove', errorText(e)) } finally { setBusy(false) }
+    try { await api(`${base}/logo`, { method: 'DELETE' }); toast.success('Logo removed'); router.refresh() } catch (e) { toast.error('Could not remove', errorText(e)) } finally { setBusy(false) }
   }
   return (
     <Card>
@@ -107,8 +109,8 @@ function LogoCard({ storeSlug, url }: { storeSlug: string; url?: string }) {
 type HeroValues = { tagline: string; bannerTitle: string; bannerText: string; heroShow: boolean; heroPoints: boolean; heroImageFocus: 'top' | 'center' | 'bottom' }
 
 /** Home page hero: show/hide, photo (uploads at once), texts and highlight lines (saved with the form). Live preview on top. */
-function HeroCard({ storeSlug, name, imageUrl, canUpload, values: v, set, e, footer }: {
-  storeSlug: string; name: string; imageUrl?: string; canUpload: boolean
+function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }: {
+  storeSlug: string; name: string; imageUrl?: string; base: string
   values: HeroValues; set: (k: any, v: any) => void; e: (k: string) => string | undefined; footer: React.ReactNode
 }) {
   const router = useRouter()
@@ -120,13 +122,13 @@ function HeroCard({ storeSlug, name, imageUrl, canUpload, values: v, set, e, foo
     if (file.size > 30 * 1024 * 1024) { toast.error('The photo is too big', 'Use a file under 30 MB.'); return }
     setBusy(true)
     try {
-      await uploadPhoto(storeSlug, file, { kind: 'hero' })
+      await uploadPhoto(storeSlug, file, { kind: 'hero' }, `${base}/uploads`)
       toast.success('Hero photo updated', 'It is live on your store now.'); router.refresh()
     } catch (err) { toast.error('Could not upload the photo', errorText(err)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
     setBusy(true)
-    try { await api(`/api/admin/${storeSlug}/hero`, { method: 'DELETE' }); toast.success('Hero photo removed'); router.refresh() }
+    try { await api(`${base}/hero`, { method: 'DELETE' }); toast.success('Hero photo removed'); router.refresh() }
     catch (err) { toast.error('Could not remove', errorText(err)) } finally { setBusy(false) }
   }
   const focus = { top: 'object-top', center: 'object-center', bottom: 'object-bottom' }[v.heroImageFocus]
@@ -161,14 +163,12 @@ function HeroCard({ storeSlug, name, imageUrl, canUpload, values: v, set, e, foo
           </div>
         </div>
 
-        {canUpload && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" icon={<ImagePlus className="size-4" />} onClick={() => input.current?.click()} disabled={busy}>{imageUrl ? 'Change photo' : 'Add photo'}</Button>
-            {imageUrl && <Button size="sm" variant="ghost" className="text-rose-600" icon={<Trash2 className="size-4" />} onClick={remove} disabled={busy}>Remove photo</Button>}
-            <p className="w-full text-xs text-zinc-500">Wide photos work best (e.g. 2000 × 800). Without a photo, your theme colour is used. The photo is saved at once.</p>
-            <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(x) => upload(x.target.files?.[0])} />
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" icon={<ImagePlus className="size-4" />} onClick={() => input.current?.click()} disabled={busy}>{imageUrl ? 'Change photo' : 'Add photo'}</Button>
+          {imageUrl && <Button size="sm" variant="ghost" className="text-rose-600" icon={<Trash2 className="size-4" />} onClick={remove} disabled={busy}>Remove photo</Button>}
+          <p className="w-full text-xs text-zinc-500">Wide photos work best (e.g. 2000 × 800). Without a photo, your theme colour is used. The photo is saved at once.</p>
+          <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(x) => upload(x.target.files?.[0])} />
+        </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Small line on top" value={v.tagline} onChange={(x) => set('tagline', x.target.value)} error={e('tagline')} fieldClassName="sm:col-span-2" placeholder="Wholesale kurtis and sarees since 1998" />

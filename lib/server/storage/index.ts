@@ -59,7 +59,8 @@ async function checkGallery(q: Queryable, storeId: string, productId: string, ga
 // ── Upload: ticket → PUT bytes (processed at once) ──────────────────────────────
 export type UploadKind = 'product_image' | 'logo' | 'hero'
 
-export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: UploadKind; productId?: string; galleryId?: string; bytes: number; contentType: string }) {
+/** routeBase: where step 2 goes — the seller panel (default) or the master panel. */
+export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: UploadKind; productId?: string; galleryId?: string; bytes: number; contentType: string }, routeBase = `/api/admin/${store.slug}/uploads`) {
   if (t.bytes <= 0 || t.bytes > MAX_UPLOAD_BYTES) throw new ApiError(413, 'Each photo can be at most 30 MB')
   if (!ACCEPTED_TYPES.includes(t.contentType.toLowerCase())) throw new ApiError(415, 'Use a JPG, PNG, WebP or HEIC photo')
   const provider = providerForStore(store) // stops here if the store is set to cloud storage the server can't reach
@@ -83,7 +84,7 @@ export async function createUploadTicket(db: Db, store: StoreRow, t: { kind: Upl
     await q.query('update storage_objects set object_key = $2 where id = $1', [row.id, key])
     return { id: row.id, key }
   })
-  const route = `/api/admin/${store.slug}/uploads/${ticket.id}`
+  const route = `${routeBase}/${ticket.id}`
   // R2: the browser PUTs the file straight to the bucket, then asks the server to finish (confirmUrl).
   // Own disk: the browser PUTs the file to this app, which finishes at once.
   if (provider !== 'local') return { id: ticket.id, uploadUrl: await presignUpload(ticket.key, t.contentType, 900, provider), method: 'PUT' as const, confirmUrl: route }
