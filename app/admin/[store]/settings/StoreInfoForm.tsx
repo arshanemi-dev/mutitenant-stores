@@ -2,11 +2,11 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Building2, Eye, EyeOff, FileText, ImagePlus, Lock, ShieldCheck, Trash2, Truck } from 'lucide-react'
+import { Building2, Eye, EyeOff, MapPin, FileText, ImagePlus, Lock, ShieldCheck, Trash2, Truck } from 'lucide-react'
 import { api, errorText } from '@/lib/client/api'
 import { uploadPhoto } from '@/lib/client/upload'
 import { useForm } from '@/lib/client/useForm'
-import { stateName } from '@/lib/shared/gstin'
+import { stateName, STATES } from '@/lib/shared/gstin'
 import { Button } from '@/components/ui/Button'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Input, Select, Textarea } from '@/components/ui/Field'
@@ -56,16 +56,7 @@ export function StoreInfoForm({ storeSlug, storeName, profile, company, saveUrl,
       </div>
       <div className="space-y-6">
         <LogoCard storeSlug={storeSlug} base={base} url={profile.logoUrl} />
-        <Card>
-          <CardHeader title={<span className="inline-flex items-center gap-2"><Building2 className="size-4 text-zinc-400" /> Company on bills</span>} description="Set by the platform team. Ask them to change it." />
-          <CardBody className="space-y-1 text-sm text-zinc-700">
-            <p className="font-semibold text-zinc-900">{company.companyName}</p>
-            {company.gstin && <p className="font-mono text-xs">GSTIN {company.gstin}</p>}
-            <p>{company.address1}{company.address2 ? `, ${company.address2}` : ''}</p>
-            <p>{company.city} {company.pincode}, {stateName(company.stateCode)}</p>
-            <p className="flex items-center gap-1.5 pt-2 text-xs text-zinc-500"><Lock className="size-3.5" /> Locked so bills stay correct</p>
-          </CardBody>
-        </Card>
+        <CompanyCard storeSlug={storeSlug} company={company} canEdit={!apiBase} />
       </div>
     </div>
   )
@@ -206,6 +197,55 @@ function HeroCard({ storeSlug, name, imageUrl, base, values: v, set, e, footer }
         <p className="flex items-center gap-1.5 text-xs text-zinc-500"><Eye className="size-3.5" /> Show/hide, texts and position go live when you click Save.</p>
       </CardBody>
       <div className="flex items-center justify-end gap-3 border-t border-zinc-100 px-5 py-3">{footer}</div>
+    </Card>
+  )
+}
+
+/** Company on bills: name and GSTIN are set by the platform; the seller can change the address. */
+function CompanyCard({ storeSlug, company: c, canEdit }: { storeSlug: string; company: Company; canEdit: boolean }) {
+  const router = useRouter()
+  const toast = useToast()
+  const [editing, setEditing] = useState(false)
+  const f = useForm({ address1: c.address1, address2: c.address2 ?? '', city: c.city, stateCode: c.stateCode, pincode: c.pincode })
+  const stateLocked = !!c.gstin // the GSTIN's first 2 digits are the state
+  async function save() {
+    const r = await f.submit(`/api/admin/${storeSlug}/company`, f.values, 'PATCH')
+    if (r) { toast.success('Address saved', 'New bills use it from now on.'); setEditing(false); router.refresh() }
+  }
+  return (
+    <Card>
+      <CardHeader title={<span className="inline-flex items-center gap-2"><Building2 className="size-4 text-zinc-400" /> Company on bills</span>}
+        description={canEdit ? 'Shown on bills, the About us page and the store footer.' : 'Set by the platform team.'} />
+      {!editing ? (
+        <CardBody className="space-y-1 text-sm text-zinc-700">
+          <p className="font-semibold text-zinc-900">{c.companyName}</p>
+          {c.gstin && <p className="font-mono text-xs">GSTIN {c.gstin}</p>}
+          <p>{c.address1}{c.address2 ? `, ${c.address2}` : ''}</p>
+          <p>{c.city} {c.pincode}, {stateName(c.stateCode)}</p>
+          {canEdit && <Button size="sm" variant="outline" icon={<MapPin className="size-4" />} className="mt-3" onClick={() => setEditing(true)}>Change address</Button>}
+          <p className="flex items-start gap-1.5 pt-3 text-xs text-zinc-500"><Lock className="mt-0.5 size-3.5 shrink-0" /> Company name and GSTIN are set by the platform team. Ask them to change those.</p>
+        </CardBody>
+      ) : (
+        <>
+          <CardBody className="grid gap-3">
+            <Input label="Address line 1" {...f.bind('address1')} required placeholder="Shop no., building, street" />
+            <Input label="Address line 2 (optional)" {...f.bind('address2')} placeholder="Area, landmark" />
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="City" {...f.bind('city')} required />
+              <Input label="PIN code" {...f.bind('pincode')} required inputMode="numeric" maxLength={6} />
+            </div>
+            <Select label="State" {...f.bind('stateCode')} disabled={stateLocked} hint={stateLocked ? 'Fixed by your GSTIN. To move state, ask the platform team.' : undefined}>
+              {STATES.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+            </Select>
+            <p className="text-xs text-zinc-500">Old bills keep the address they were made with.</p>
+          </CardBody>
+          <div className="flex items-center justify-end gap-2 border-t border-zinc-100 px-5 py-3">
+            {f.error && <p className="mr-auto text-sm text-rose-600">{f.error}</p>}
+            <Button variant="outline" onClick={() => setEditing(false)} disabled={f.busy}>Cancel</Button>
+            <Button loading={f.busy} onClick={save} disabled={!f.dirty}>Save address</Button>
+          </div>
+        </>
+      )}
     </Card>
   )
 }

@@ -7,7 +7,7 @@ import { isUniqueViolation, type Db, type Queryable } from '../db'
 import { randomToken, sha256 } from '../security/crypto'
 import { audit } from '../security/limits'
 import { queueMessage } from '../notify'
-import type { adminCreateSchema, companySchema } from '@/lib/shared/schemas'
+import type { Address, adminCreateSchema, companySchema } from '@/lib/shared/schemas'
 import { syncStoreStatus } from './subscriptions'
 
 export const hashPassword = (p: string) => bcrypt.hash(p, 12)
@@ -139,6 +139,25 @@ export async function updateCompany(db: Db, id: string, input: z.infer<typeof co
       [id, input.companyName, input.gstin ?? null, input.pan ?? null, input.address1, input.address2 ?? null, input.city, input.stateCode, input.pincode])
     await audit(q, { actorType: 'master', actorId, action: 'admin.company_update', targetType: 'admin', targetId: id,
       before: { companyName: before.company_name, gstin: before.gstin, address1: before.address1, city: before.city, stateCode: before.state_code }, after: input })
+  })
+}
+
+/**
+ * The seller changes their own company address (Settings → Store details). Name and GSTIN stay with the
+ * platform. With a GSTIN the state is fixed: its first 2 digits are the state, so moving state needs a new
+ * GSTIN (ask the platform). Past bills keep the address they were made with (orders.seller_snapshot).
+ */
+export async function updateOwnAddress(db: Db, adminId: string, input: Address) {
+  return db.tx(async (q) => {
+    const [p] = await q.query<any>('select gstin, address1, address2, city, state_code, pincode from admin_profiles where user_id = $1 for update', [adminId])
+    if (!p) throw new ApiError(404, 'Company not found')
+    if (p.gstin && input.stateCode !== p.gstin.slice(0, 2)) {
+      throw new ApiError(400, 'Your GSTIN is registered in another state. To move state, ask the platform team to update your GSTIN.', 'state_locked', { stateCode: 'Fixed by your GSTIN' })
+    }
+    await q.query('update admin_profiles set address1 = $2, address2 = $3, city = $4, state_code = $5, pincode = $6 where user_id = $1',
+      [adminId, input.address1, input.address2 ?? null, input.city, input.stateCode, input.pincode])
+    await audit(q, { actorType: 'admin', actorId: adminId, action: 'admin.address_update', targetType: 'admin', targetId: adminId,
+      before: { address1: p.address1, address2: p.address2, city: p.city, stateCode: p.state_code, pincode: p.pincode }, after: input })
   })
 }
 
