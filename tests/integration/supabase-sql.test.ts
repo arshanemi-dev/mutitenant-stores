@@ -42,7 +42,7 @@ describe('Supabase SQL files', () => {
     await db.exec(schemaSql)
     await db.exec(schemaSql) // second run: every step skipped
     const [{ n }] = await db.query<{ n: number }>('select count(*)::int as n from _platform_migrations')
-    expect(n).toBe(7) // platform 0001–0003 + store 0001–0004
+    expect(n).toBe(9) // platform 0001–0004 + store 0001–0005
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const info = vi.spyOn(console, 'info').mockImplementation(() => undefined)
     await migrate(db)

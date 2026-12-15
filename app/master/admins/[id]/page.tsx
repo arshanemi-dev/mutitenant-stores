@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardHeader, EmptyState, PageHeader } from '@/components/ui/Card'
 import { StatusBadge } from '@/components/ui/Badge'
 import { AdminForm } from '../AdminForm'
-import { AdminActions } from './AdminActions'
+import { AdminActions, StoreLimit } from './AdminActions'
 
 export default async function AdminDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -17,6 +17,7 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
   const a = await getAdmin(db, id)
   if (!a) notFound()
   const stores = await listStores(db, { adminId: id })
+  const full = !!a.max_stores && stores.length >= a.max_stores
   const check = (ok: boolean, label: string) => (
     <span className={`inline-flex items-center gap-1.5 text-[13px] ${ok ? 'text-emerald-700' : 'text-zinc-500'}`}>
       {ok ? <CheckCircle2 className="size-4" /> : <CircleDashed className="size-4" />} {label} {ok ? 'verified' : 'not verified'}
@@ -33,7 +34,10 @@ export default async function AdminDetail({ params }: { params: Promise<{ id: st
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
         <AdminForm adminId={a.id} initial={{ name: a.name, mobile: a.mobile ?? '', email: a.email, companyName: a.company_name, gstin: a.gstin ?? '', pan: a.pan ?? '', address1: a.address1, address2: a.address2 ?? '', city: a.city, stateCode: a.state_code, pincode: a.pincode }} />
         <Card className="h-fit">
-          <CardHeader title="Stores" action={<Button size="sm" variant="outline" href={`/master/stores/new?adminId=${a.id}`} icon={<Plus className="size-4" />}>New store</Button>} />
+          <CardHeader title="Stores" action={full
+            ? <span className="text-xs font-medium text-amber-700">Store limit reached</span>
+            : <Button size="sm" variant="outline" href={`/master/stores/new?adminId=${a.id}`} icon={<Plus className="size-4" />}>New store</Button>} />
+          <StoreLimit id={a.id} maxStores={a.max_stores ?? null} count={stores.length} />
           {stores.length === 0 ? <EmptyState icon={<Store className="size-5" />} title="No store yet" description="Create a store and pick a plan for it." /> : (
             <ul className="divide-y divide-zinc-100">
               {stores.map((s: any) => (

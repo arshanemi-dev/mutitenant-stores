@@ -8,7 +8,7 @@ import { audit } from '@/lib/server/security/limits'
 
 const mode = z.enum(['cash', 'upi', 'bank', 'cheque', 'razorpay', 'other'])
 const schema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('settings'), storageMode: z.enum(['supabase', 'r2']).optional(), storageQuotaGb: z.number().min(0.1).max(1000).optional(), extraProductSlots: z.number().int().min(0).max(10000).optional(), suspended: z.boolean().optional() }),
+  z.object({ action: z.literal('settings'), storageMode: z.enum(['supabase', 'r2']).optional(), storageQuotaGb: z.number().min(0.1).max(1000).optional(), extraProductSlots: z.number().int().min(0).max(10000).optional(), productLimit: z.number().int().min(1).max(100000).nullable().optional(), suspended: z.boolean().optional() }),
   z.object({ action: z.literal('renew'), planId: z.uuid(), discountPaise: z.number().int().min(0).optional(), paid: z.object({ mode, reference: z.string().max(60).optional() }).optional() }),
   z.object({ action: z.literal('change_plan'), planId: z.uuid(), discountPaise: z.number().int().min(0).optional() }),
   z.object({ action: z.literal('payment'), subscriptionId: z.uuid(), amountPaise: z.number().int().min(1), mode, reference: z.string().max(60).optional(), receivedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
@@ -26,7 +26,7 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(async (req, { pa
   const [store] = await db.query('select id from stores where id = $1', [id])
   if (!store) throw new ApiError(404, 'Store not found')
   switch (input.action) {
-    case 'settings': await updateStoreSettings(db, id, input, user.id); return { ok: true }
+    case 'settings': return { ok: true, ...(await updateStoreSettings(db, id, input, user.id)) }
     case 'renew': return { sub: await renewSubscription(db, { storeId: id, planId: input.planId, actorId: user.id, discountPaise: input.discountPaise, paid: input.paid }) }
     case 'change_plan': return changePlanNow(db, { storeId: id, planId: input.planId, actorId: user.id, discountPaise: input.discountPaise })
     case 'payment': {

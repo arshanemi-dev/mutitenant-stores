@@ -46,25 +46,28 @@ export async function currentSubscription(q: Queryable, storeId: string): Promis
 
 export type PlanUsage = {
   sub: Subscription | null; scheduled: Subscription | null; limit: number; planLimit: number; extra: number; used: number
+  /** Exact limit set by the master for this store (replaces plan + extra), or null. */
+  override: number | null
   canAdd: boolean; reason: string | null; daysLeft: number | null
 }
 
-/** Products limit = plan snapshot + extra slots. One product = 1, archived don't count (plans/06 §2). */
+/** Products limit = the master's exact limit if set, else plan snapshot + extra slots. One product = 1, archived don't count (plans/06 §2). */
 export async function planUsage(q: Queryable, storeId: string, now = new Date()): Promise<PlanUsage> {
-  const [store] = await q.query<{ extra_product_slots: number; status: string }>('select extra_product_slots, status from stores where id = $1', [storeId])
+  const [store] = await q.query<{ extra_product_slots: number; product_limit: number | null; status: string }>('select extra_product_slots, product_limit, status from stores where id = $1', [storeId])
   const sub = await currentSubscription(q, storeId)
   const [scheduled] = await q.query<Subscription>(`select * from store_subscriptions where store_id = $1 and status = 'scheduled' order by starts_at limit 1`, [storeId])
   const [{ used }] = await q.query<{ used: number }>(`select count(*)::int as used from products where store_id = $1 and status <> 'archived'`, [storeId])
   const running = sub && (sub.status === 'active' || sub.status === 'grace') ? sub : null
   const planLimit = running?.max_products ?? 0
   const extra = store?.extra_product_slots ?? 0
-  const limit = running ? planLimit + extra : 0
+  const override = store?.product_limit ?? null
+  const limit = running ? override ?? planLimit + extra : 0
   let reason: string | null = null
   if (!running) reason = 'Your store needs an active plan to add products.'
   else if (running.status === 'grace') reason = 'Your plan has ended. Renew it to add or restore products.'
   else if (store?.status === 'paused' || store?.status === 'suspended') reason = 'Your store is paused.'
   else if (used >= limit) reason = `Your plan allows ${limit} products. Archive one or request a bigger plan.`
-  return { sub, scheduled: scheduled ?? null, limit, planLimit, extra, used, canAdd: !reason, reason, daysLeft: running ? daysLeft(new Date(running.ends_at), now) : null }
+  return { sub, scheduled: scheduled ?? null, limit, planLimit, extra, override, used, canAdd: !reason, reason, daysLeft: running ? daysLeft(new Date(running.ends_at), now) : null }
 }
 
 /** Throws PLAN_LIMIT unless `count` more products fit. Call inside the transaction that holds the store lock. */
@@ -183,8 +186,8 @@ export async function changePlanNow(db: Db, o: { storeId: string; planId: string
 }
 
 async function enforceLimitAfterChange(q: Queryable, storeId: string, sub: Subscription) {
-  const [{ extra }] = await q.query<{ extra: number }>('select extra_product_slots as extra from stores where id = $1', [storeId])
-  return applyPlanLimit(q, storeId, sub.max_products + extra)
+  const [{ extra, exact }] = await q.query<{ extra: number; exact: number | null }>('select extra_product_slots as extra, product_limit as exact from stores where id = $1', [storeId])
+  return applyPlanLimit(q, storeId, exact ?? sub.max_products + extra)
 }
 
 /**

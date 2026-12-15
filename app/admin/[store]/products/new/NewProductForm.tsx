@@ -16,7 +16,7 @@ type Source = { id: string; title: string; sku: string; status: string }
  * option, price, stock and photo is filled in. Nothing is saved until "Create product"; the seller
  * changes what differs (a new SKU is always needed). Photos are reused, not uploaded again.
  */
-export function NewProductForm({ storeSlug, blank, sources }: { storeSlug: string; blank: EditorInitial; sources: Source[] }) {
+export function NewProductForm({ storeSlug, blank, sources, categories }: { storeSlug: string; blank: EditorInitial; sources: Source[]; categories: Array<{ id: string; name: string }> }) {
   const toast = useToast()
   const [picked, setPicked] = useState('')
   const [loading, setLoading] = useState(false)
@@ -63,7 +63,7 @@ export function NewProductForm({ storeSlug, blank, sources }: { storeSlug: strin
           </CardBody>
         </Card>
       )}
-      <ProductEditor key={copy?.key ?? 'blank'} storeSlug={storeSlug} initial={copy?.initial ?? blank} copyPhotos={copy?.photos} />
+      <ProductEditor key={copy?.key ?? 'blank'} storeSlug={storeSlug} initial={copy?.initial ?? blank} copyPhotos={copy?.photos} categories={categories} />
     </>
   )
 }

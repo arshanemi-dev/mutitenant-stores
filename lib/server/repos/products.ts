@@ -9,6 +9,7 @@ import type { EditorInitial } from '@/app/admin/[store]/products/ProductEditor'
 import { slugify } from '@/lib/shared/text'
 import { sanitizeDescription } from '../security/sanitize'
 import { deleteFiles, releaseImageObjects, type StoredFile } from '../storage'
+import { productCategoryIds, setProductCategories } from './categories'
 
 // Catalog (plans/08-product-catalog.md). Every function takes storeId first and filters by it.
 
@@ -185,6 +186,7 @@ export async function createProduct(db: Db, storeId: string, input: ProductInput
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce((select max(position) + 1 from products where store_id = $1), 0)) returning id`,
         productParams(storeId, input, slug))
       await writeTree(q, storeId, p.id, input, actorId, true)
+      await setProductCategories(q, storeId, p.id, input.categoryIds ?? [])
       const copied = input.copyPhotos ? await copyPhotos(q, storeId, p.id, input) : 0
       await audit(q, { actorType: 'admin', actorId, storeId, action: 'product.create', targetType: 'product', targetId: p.id,
         after: { sku: input.sku, title: input.title, ...(input.copyPhotos ? { copiedFrom: input.copyPhotos.fromProductId, photos: copied } : {}) } })
@@ -214,6 +216,7 @@ export async function saveProduct(db: Db, storeId: string, productId: string, in
            min_order_qty = $9, base_price_paise = $10, mrp_paise = $11, low_stock_at = $12, status = $13
          where store_id = $1 and id = $14`, [...params, productId])
       const keys = await writeTree(q, storeId, productId, input, actorId, false)
+      await setProductCategories(q, storeId, productId, input.categoryIds ?? [])
       await audit(q, { actorType: 'admin', actorId, storeId, action: 'product.save', targetType: 'product', targetId: productId, after: { sku: input.sku, status: input.status } })
       return keys
     })
@@ -271,8 +274,8 @@ export async function getProductForEditor(q: Queryable, storeId: string, product
   const nodes = await q.query<any>(
     `select id, parent_id as "parentId", depth, value, color_hex as "colorHex", price_paise as "pricePaise", sku, stock, is_active as "isActive", position
      from product_nodes where store_id = $1 and product_id = $2 order by depth, position`, [storeId, productId])
-  const images = await listImages(q, storeId, productId)
-  return { product: p, levels, nodes: nodes as TreeNode[], images }
+  const [images, categoryIds] = await Promise.all([listImages(q, storeId, productId), productCategoryIds(q, storeId, productId)])
+  return { product: p, levels, nodes: nodes as TreeNode[], images, categoryIds }
 }
 
 /** The product editor's form data (edit page, and copying a product into a new one). */
@@ -283,6 +286,7 @@ export function toEditorInitial(data: NonNullable<Awaited<ReturnType<typeof getP
     hsn: p.hsn ?? '', unit: p.unit, minOrderQty: p.min_order_qty, basePricePaise: Number(p.base_price_paise), mrpPaise: p.mrp_paise == null ? null : Number(p.mrp_paise),
     lowStockAt: p.low_stock_at, stock: p.stock == null ? null : Number(p.stock), levels: data.levels.map((l: any) => ({ name: l.name, kind: l.kind })),
     nodes: data.nodes.map((n) => ({ ...n, pricePaise: n.pricePaise == null ? null : Number(n.pricePaise) })), images: data.images as EditorInitial['images'],
+    categoryIds: data.categoryIds,
   }
 }
 
@@ -322,18 +326,21 @@ export async function listProductsAdmin(q: Queryable, storeId: string, o: { sear
 }
 
 // ── Storefront reads (only active products, never more than the plan limit) ─────
-export async function listStoreProducts(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; offset?: number; take?: number; ids?: string[] }) {
+/** categoryIds: only products in ANY of these categories. Each card carries its category ids (home page sections). */
+export async function listStoreProducts(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; offset?: number; take?: number; ids?: string[]; categoryIds?: string[] }) {
   const params: unknown[] = [storeId, o.limit]
   let search = ''
   if (o.search) { params.push(`%${o.search.toLowerCase()}%`); search = `and (lower(title) like $${params.length} or lower(sku) like $${params.length})` }
   if (o.ids) { params.push(pgArray(o.ids)); search += ` and p.id = any($${params.length}::uuid[])` }
+  if (o.categoryIds?.length) { params.push(pgArray(o.categoryIds)); search += ` and exists (select 1 from product_categories pc where pc.product_id = p.id and pc.category_id = any($${params.length}::uuid[]))` }
   const rows = await q.query<any>(
     `with visible as (select * from products where store_id = $1 and status = 'active' order by position desc, created_at desc limit $2)
      select p.id, p.slug, p.title, p.sku, p.base_price_paise, p.mrp_paise, p.created_at, p.unit,
        (select coalesce(json_agg(json_build_object('id', n.id, 'parentId', n.parent_id, 'depth', n.depth, 'value', n.value, 'pricePaise', n.price_paise,
           'isActive', n.is_active, 'position', n.position, 'colorHex', n.color_hex, 'stock', n.stock, 'sku', n.sku)), '[]') from product_nodes n where n.product_id = p.id) as nodes,
        (select coalesce(json_agg(json_build_object('galleryId', i.gallery_id, 'position', i.position, 'variants', i.variants) order by i.position), '[]')
-          from product_images i where i.product_id = p.id) as images
+          from product_images i where i.product_id = p.id) as images,
+       (select coalesce(json_agg(pc.category_id), '[]') from product_categories pc where pc.product_id = p.id) as cats
      from visible p where true ${search}`, params)
   const cards = rows.map((r) => {
     const nodes = (typeof r.nodes === 'string' ? JSON.parse(r.nodes) : r.nodes) as TreeNode[]
@@ -345,7 +352,8 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
     const [min, max] = priceRange(nodes, r.base_price_paise)
     const inStock = nodes.length === 0 || leafNodes(nodes).some((n) => n.isActive && (n.stock ?? 0) > 0)
     return { id: r.id, slug: r.slug, title: r.title, priceMin: min, priceMax: max, mrpPaise: r.mrp_paise, image: cover?.variants?.['1000'] ?? null,
-      colors: firstLevel.filter((n) => n.colorHex).map((n) => ({ value: n.value, hex: n.colorHex! })), inStock, createdAt: r.created_at }
+      colors: firstLevel.filter((n) => n.colorHex).map((n) => ({ value: n.value, hex: n.colorHex! })), inStock, createdAt: r.created_at,
+      categoryIds: (typeof r.cats === 'string' ? JSON.parse(r.cats) : r.cats) as string[] }
   })
   if (o.sort === 'price_asc') cards.sort((a, b) => a.priceMin - b.priceMin)
   else if (o.sort === 'price_desc') cards.sort((a, b) => b.priceMax - a.priceMax)
@@ -376,12 +384,13 @@ export type QuickProduct = {
 const htmlText = (html: string) => html.replace(/<\/(p|li|h3|h4)>/gi, ' ').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
 
-export async function listStoreCatalog(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; slug?: string; ids?: string[] }): Promise<QuickProduct[]> {
+export async function listStoreCatalog(q: Queryable, storeId: string, o: { search?: string; limit: number; sort?: string; slug?: string; ids?: string[]; categoryIds?: string[] }): Promise<QuickProduct[]> {
   const params: unknown[] = [storeId, o.limit]
   let where = 'true'
   if (o.ids) { params.push(pgArray(o.ids)); where += ` and id = any($${params.length}::uuid[])` }
   if (o.search) { params.push(`%${o.search.toLowerCase()}%`); where += ` and (lower(title) like $${params.length} or lower(sku) like $${params.length})` }
   if (o.slug) { params.push(o.slug); where += ` and slug = $${params.length}` }
+  if (o.categoryIds?.length) { params.push(pgArray(o.categoryIds)); where += ` and exists (select 1 from product_categories pc where pc.product_id = visible.id and pc.category_id = any($${params.length}::uuid[]))` }
   const products = await q.query<any>(
     `with visible as (select * from products where store_id = $1 and status = 'active' order by position desc, created_at desc limit $2)
      select id, slug, title, sku, description_html, base_price_paise, mrp_paise, gst_rate, hsn, unit, min_order_qty, stock, position, created_at from visible where ${where}

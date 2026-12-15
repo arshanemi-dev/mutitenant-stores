@@ -87,6 +87,8 @@ export const nodeSchema = z.object({
   position: z.number().int().min(0),
 })
 
+export const categorySchema = z.object({ name: text(40, 1) })
+
 export const productSchema = z.object({
   updatedAt: z.string().optional(),
   sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,32}$/, 'SKU: 2–32 letters, numbers or dashes'),
@@ -104,6 +106,8 @@ export const productSchema = z.object({
   nodes: z.array(nodeSchema).max(400),
   /** Stock of a product with no options (colours/sizes). null = not tracked. */
   stock: z.number().int().min(0).max(10_000_000).nullable().optional(),
+  /** Categories the product is in (a product can be in many). */
+  categoryIds: z.array(z.uuid()).max(30).optional(),
   /**
    * New product copied from another: reuse that product's photos (same files, no upload).
    * Each source gallery (a colour id, or the source product id) maps to a colour id of the new

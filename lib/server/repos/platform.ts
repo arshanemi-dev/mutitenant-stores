@@ -4,7 +4,7 @@ import { ApiError } from '../api'
 import { storeHost } from '../env'
 import { isUniqueViolation, type Db, type Queryable } from '../db'
 import { audit } from '../security/limits'
-import { getPlan, parseStart, recordPlatformPayment, startSubscription, syncStoreStatus } from './subscriptions'
+import { applyPlanLimit, getPlan, parseStart, planUsage, recordPlatformPayment, startSubscription, syncStoreStatus } from './subscriptions'
 import { storageUsage } from '../storage'
 import { cleanProjectUrl, forgetOwnSupabase, openOwnSupabase, sealOwnSupabase, SELLER_QUOTA_BYTES, testOwnSupabase } from '../storage/sellerSupabase'
 import { PERIOD_MONTHS } from '@/lib/shared/periods'
@@ -19,8 +19,13 @@ type StoreInput = z.infer<typeof storeCreateSchema>
 export async function createStore(db: Db, input: StoreInput, actorId: string) {
   try {
     return await db.tx(async (q) => {
-      const [admin] = await q.query<{ id: string; status: string }>(`select id, status from platform_users where id = $1 and role = 'admin'`, [input.adminId])
+      const [admin] = await q.query<{ id: string; status: string; max_stores: number | null }>(
+        `select u.id, u.status, p.max_stores from platform_users u join admin_profiles p on p.user_id = u.id where u.id = $1 and u.role = 'admin' for update of p`, [input.adminId])
       if (!admin) throw new ApiError(404, 'Admin not found')
+      if (admin.max_stores) {
+        const [{ n }] = await q.query<{ n: number }>('select count(*)::int as n from stores where admin_id = $1', [input.adminId])
+        if (n >= admin.max_stores) throw new ApiError(409, `This seller can have ${admin.max_stores} store${admin.max_stores === 1 ? '' : 's'} and already has ${n}. Raise their store limit first.`, 'STORE_LIMIT', { adminId: 'Store limit reached' })
+      }
       const plan = await getPlan(q, input.planId)
       if (!plan || plan.archived_at) throw new ApiError(400, 'Pick an active plan', 'plan', { planId: 'Pick an active plan' })
       const [store] = await q.query<{ id: string }>(
@@ -55,7 +60,10 @@ export async function listStores(q: Queryable, o: { search?: string; adminId?: s
   if (o.search) { params.push(`%${o.search.toLowerCase()}%`); where += ` and (lower(s.name) like $${params.length} or lower(s.slug) like $${params.length} or lower(p.company_name) like $${params.length})` }
   return q.query<any>(
     `select s.id, s.name, s.slug, s.status, s.storage_mode, s.storage_quota_bytes, s.created_at, s.pause_reason, s.admin_id, p.company_name, u.name as admin_name,
-       sub.plan_name, sub.status as sub_status, sub.ends_at, sub.max_products, sub.payment_status,
+       sub.plan_id, sub.plan_name, sub.status as sub_status, sub.ends_at, sub.payment_status,
+       -- what the store may have now: the master's exact limit, else plan + extra (0 without a running plan)
+       case when sub.status in ('active', 'grace') then coalesce(s.product_limit, sub.max_products + s.extra_product_slots) else 0 end as max_products,
+       exists (select 1 from store_subscriptions x where x.store_id = s.id and x.status = 'scheduled') as has_scheduled,
        (select count(*)::int from products pr where pr.store_id = s.id and pr.status <> 'archived') as products,
        (select count(*)::int from orders o where o.store_id = s.id) as orders,
        (select coalesce(sum(bytes), 0)::bigint from storage_objects so where so.store_id = s.id and so.status = 'stored') as used_bytes,
@@ -118,8 +126,10 @@ export async function disconnectOwnSupabase(db: Db, id: string, actorId: string)
   forgetOwnSupabase(id)
 }
 
-export async function updateStoreSettings(db: Db, id: string, o: { storageMode?: 'supabase' | 'r2'; storageQuotaGb?: number; extraProductSlots?: number; suspended?: boolean }, actorId: string) {
-  await db.tx(async (q) => {
+/** productLimit: the master's exact product limit (null = follow the plan + extra). Lowering it archives the products over it. */
+export async function updateStoreSettings(db: Db, id: string, o: { storageMode?: 'supabase' | 'r2'; storageQuotaGb?: number; extraProductSlots?: number; productLimit?: number | null; suspended?: boolean }, actorId: string) {
+  return db.tx(async (q) => {
+    let archived = 0
     const [s] = await q.query<any>('select * from stores where id = $1 for update', [id])
     if (!s) throw new ApiError(404, 'Store not found')
     if (s.storage_mode === 'own_supabase' && o.storageMode === undefined && o.storageQuotaGb !== undefined && Math.round(o.storageQuotaGb * 1024 ** 3) !== SELLER_QUOTA_BYTES) {
@@ -133,6 +143,11 @@ export async function updateStoreSettings(db: Db, id: string, o: { storageMode?:
     }
     if (o.storageMode) await q.query('update stores set storage_mode = $2 where id = $1', [id, o.storageMode])
     if (o.extraProductSlots !== undefined) await q.query('update stores set extra_product_slots = $2 where id = $1', [id, o.extraProductSlots])
+    if (o.productLimit !== undefined) await q.query('update stores set product_limit = $2 where id = $1', [id, o.productLimit])
+    if (o.productLimit !== undefined || o.extraProductSlots !== undefined) {
+      const u = await planUsage(q, id)
+      if (u.sub && (u.sub.status === 'active' || u.sub.status === 'grace') && u.used > u.limit) archived = await applyPlanLimit(q, id, u.limit)
+    }
     if (o.suspended !== undefined) {
       if (o.suspended) await q.query(`update stores set status = 'suspended' where id = $1`, [id])
       else {
@@ -141,7 +156,8 @@ export async function updateStoreSettings(db: Db, id: string, o: { storageMode?:
       }
     }
     await audit(q, { actorType: 'master', actorId, storeId: id, action: 'store.settings', targetType: 'store', targetId: id,
-      before: { storage_mode: s.storage_mode, quota: s.storage_quota_bytes, extra: s.extra_product_slots, status: s.status }, after: o })
+      before: { storage_mode: s.storage_mode, quota: s.storage_quota_bytes, extra: s.extra_product_slots, productLimit: s.product_limit, status: s.status }, after: { ...o, archived } })
+    return { archived }
   })
 }
 

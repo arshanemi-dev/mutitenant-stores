@@ -115,7 +115,7 @@ export async function completeInvite(db: Db, token: string, password: string) {
 export async function listAdmins(q: Queryable) {
   return q.query<any>(
     `select u.id, u.name, u.email, u.mobile, u.status, u.email_verified_at, u.mobile_verified_at, u.created_at, u.last_login_at,
-       p.company_name, p.gstin, p.city, p.state_code,
+       p.company_name, p.gstin, p.city, p.state_code, p.max_stores,
        (select count(*)::int from stores s where s.admin_id = u.id) as stores,
        (select count(*)::int from stores s where s.admin_id = u.id and s.status in ('grace', 'paused')) as stores_attention
      from platform_users u join admin_profiles p on p.user_id = u.id where u.role = 'admin' order by u.created_at desc`)
@@ -158,6 +158,15 @@ export async function updateOwnAddress(db: Db, adminId: string, input: Address) 
       [adminId, input.address1, input.address2 ?? null, input.city, input.stateCode, input.pincode])
     await audit(q, { actorType: 'admin', actorId: adminId, action: 'admin.address_update', targetType: 'admin', targetId: adminId,
       before: { address1: p.address1, address2: p.address2, city: p.city, stateCode: p.state_code, pincode: p.pincode }, after: input })
+  })
+}
+
+/** How many stores a seller may have (null = no limit). Existing stores are never removed. */
+export async function setMaxStores(db: Db, id: string, maxStores: number | null, actorId: string) {
+  await db.tx(async (q) => {
+    const [p] = await q.query<{ max_stores: number | null }>('update admin_profiles set max_stores = $2 where user_id = $1 returning max_stores', [id, maxStores])
+    if (!p) throw new ApiError(404, 'Admin not found')
+    await audit(q, { actorType: 'master', actorId, action: 'admin.max_stores', targetType: 'admin', targetId: id, after: { maxStores } })
   })
 }
 

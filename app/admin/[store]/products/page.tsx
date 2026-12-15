@@ -1,4 +1,4 @@
-import { Package, Plus } from 'lucide-react'
+import { Package, Plus, Tags } from 'lucide-react'
 import { pageStoreAdmin } from '@/lib/server/auth/guards'
 import { getDb } from '@/lib/server/db'
 import { listProductsAdmin } from '@/lib/server/repos/products'
@@ -22,7 +22,7 @@ export default async function ProductsPage({ params, searchParams }: { params: P
   return (
     <>
       <PageHeader title="Products" description="Your catalog. Each product can have colours and sizes, a price at every level, and up to 5 photos per colour."
-        actions={<Button href={usage.canAdd ? `${base}/products/new` : undefined} disabled={!usage.canAdd} icon={<Plus className="size-4" />} title={usage.reason ?? undefined}>Add product</Button>}>
+        actions={<><Button variant="outline" href={`${base}/products/categories`} icon={<Tags className="size-4" />}>Categories</Button><Button href={usage.canAdd ? `${base}/products/new` : undefined} disabled={!usage.canAdd} icon={<Plus className="size-4" />} title={usage.reason ?? undefined}>Add product</Button></>}>
         <div className="mt-4 max-w-sm"><Meter value={usage.used} max={usage.limit} label="Plan limit" detail={`${usage.used} of ${usage.limit} products`} /></div>
       </PageHeader>
       {!usage.canAdd && usage.reason && <Notice className="mb-6" tone={usage.used >= usage.limit ? 'amber' : 'red'} title="You can’t add products right now" action={<Button size="sm" variant="outline" href={`${base}/plan`}>See plans</Button>}>{usage.reason}</Notice>}

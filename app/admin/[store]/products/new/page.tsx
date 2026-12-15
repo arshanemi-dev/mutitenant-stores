@@ -6,6 +6,7 @@ import { planUsage } from '@/lib/server/repos/subscriptions'
 import { Button } from '@/components/ui/Button'
 import { Notice, PageHeader } from '@/components/ui/Card'
 import { listCopySources } from '@/lib/server/repos/products'
+import { listCategories } from '@/lib/server/repos/categories'
 import { NewProductForm } from './NewProductForm'
 
 export const metadata = { title: 'New product' }
@@ -20,9 +21,9 @@ export default async function NewProduct({ params }: { params: Promise<{ store: 
   return (
     <>
       <PageHeader back={back} title="New product" description={`${usage.used} of ${usage.limit} products used on your plan.`} />
-      <NewProductForm storeSlug={store.slug} sources={await listCopySources(db, store.id)} blank={{
+      <NewProductForm storeSlug={store.slug} sources={await listCopySources(db, store.id)} categories={(await listCategories(db, store.id)).map((c) => ({ id: c.id, name: c.name }))} blank={{
         id: null, updatedAt: null, status: 'draft', sku: '', title: '', descriptionHtml: '', gstRate: 5, hsn: '', unit: 'pcs', minOrderQty: 1, basePricePaise: null, mrpPaise: null, lowStockAt: 5, stock: null,
-        levels: [{ name: 'Color', kind: 'color' }, { name: 'Size', kind: 'size' }], nodes: [], images: [],
+        levels: [{ name: 'Color', kind: 'color' }, { name: 'Size', kind: 'size' }], nodes: [], images: [], categoryIds: [],
       }} />
     </>
   )

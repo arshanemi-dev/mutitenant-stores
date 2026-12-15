@@ -55,3 +55,34 @@ export function InviteLinkModal({ link, onClose }: { link: string; onClose: () =
     </Modal>
   )
 }
+
+/** How many stores this seller may have. Empty = no limit. */
+export function StoreLimit({ id, maxStores, count }: { id: string; maxStores: number | null; count: number }) {
+  const router = useRouter()
+  const toast = useToast()
+  const [v, setV] = useState(maxStores ? String(maxStores) : '')
+  const [busy, setBusy] = useState(false)
+  const n = v.trim() ? Math.max(1, Math.trunc(Number(v) || 0)) : null
+  const changed = n !== maxStores
+  async function save() {
+    setBusy(true)
+    try {
+      await api(`/api/master/admins/${id}`, { method: 'PATCH', body: { action: 'max_stores', maxStores: n } })
+      toast.success(n ? `Store limit set to ${n}` : 'Store limit removed'); router.refresh()
+    } catch (e) { toast.error('Could not save', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <div className="flex flex-wrap items-end gap-2 border-b border-zinc-100 px-5 py-3">
+      <label className="min-w-0 flex-1">
+        <span className="text-xs font-medium text-zinc-600">Store limit</span>
+        <input type="number" min={1} value={v} onChange={(e) => setV(e.target.value)} placeholder="No limit"
+          className="mt-1 h-9 w-full rounded-lg border border-zinc-300 px-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15" />
+      </label>
+      <Button size="sm" variant="outline" loading={busy} disabled={!changed} onClick={save}>Save</Button>
+      <p className="w-full text-xs text-zinc-500">
+        {maxStores ? `${count} of ${maxStores} stores used.` : `${count} store${count === 1 ? '' : 's'}, no limit.`}
+        {n !== null && n < count ? ' Lower than today: existing stores stay, but no new ones.' : ''}
+      </p>
+    </div>
+  )
+}

@@ -15,11 +15,11 @@ import { checkStoreSlug, slugify } from '@/lib/shared/text'
 
 type Plan = { id: string; name: string; period: BillingPeriod; pricePaise: number; maxProducts: number }
 
-export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins: Array<{ id: string; label: string; status: string }>; plans: Plan[]; domain: string; today: string; adminId?: string }) {
+export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins: Array<{ id: string; label: string; status: string; full?: boolean }>; plans: Plan[]; domain: string; today: string; adminId?: string }) {
   const router = useRouter()
   const toast = useToast()
   const f = useForm({
-    adminId: adminId ?? admins[0]?.id ?? '', name: '', slug: '', slugTouched: false, planId: plans[0]?.id ?? '', startDate: today,
+    adminId: adminId ?? admins.find((a) => !a.full)?.id ?? '', name: '', slug: '', slugTouched: false, planId: plans[0]?.id ?? '', startDate: today,
     paid: true, mode: 'upi', reference: '', dueOn: today, storageMode: 'supabase' as 'supabase' | 'r2', storageQuotaGb: '1', layout: 'classic' as 'classic' | 'quick',
   })
   const v = f.values
@@ -43,7 +43,7 @@ export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins
           <CardHeader title="Store" />
           <CardBody className="grid gap-4 sm:grid-cols-2">
             <Select label="Admin" value={v.adminId} onChange={(e) => f.set('adminId', e.target.value)} error={f.errors.adminId} required fieldClassName="sm:col-span-2">
-              {admins.map((a) => <option key={a.id} value={a.id}>{a.label}{a.status === 'invited' ? ' (invite pending)' : ''}</option>)}
+              {admins.map((a) => <option key={a.id} value={a.id} disabled={a.full}>{a.label}{a.full ? ' (store limit reached)' : a.status === 'invited' ? ' (invite pending)' : ''}</option>)}
             </Select>
             <Input label="Store name" value={v.name} error={f.errors.name} required placeholder="Shree Textiles"
               onChange={(e) => { const name = e.target.value; f.setValues((x) => ({ ...x, name, slug: x.slugTouched ? x.slug : slugify(name, 32) })) }} />

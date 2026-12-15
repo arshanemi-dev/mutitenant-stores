@@ -16,6 +16,7 @@ import { Switch } from '@/components/ui/Switch'
 import { useToast } from '@/components/ui/Toast'
 import { fillSkus, VariantEditor, type Level } from './VariantEditor'
 import { DeleteProducts } from './DeleteProducts'
+import { CategoryPicker, type CategoryOpt } from './CategoryPicker'
 import type { GalleryImage, PendingPhoto } from './ColorGallery'
 import { uploadPhoto } from '@/lib/client/upload'
 
@@ -23,12 +24,13 @@ export type EditorInitial = {
   id: string | null; updatedAt: string | null; status: 'draft' | 'active' | 'archived'
   sku: string; title: string; descriptionHtml: string; gstRate: number; hsn: string; unit: string; minOrderQty: number
   basePricePaise: number | null; mrpPaise: number | null; lowStockAt: number; stock: number | null; levels: Level[]; nodes: TreeNode[]; images: GalleryImage[]
+  categoryIds: string[]
 }
 
 /** A new product copied from another: which photo galleries to reuse (see productSchema.copyPhotos). */
 export type CopyPhotos = { fromProductId: string; galleries: Array<{ from: string; to: string }> }
 
-export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { storeSlug: string; initial: EditorInitial; storeUrl?: string | null; copyPhotos?: CopyPhotos }) {
+export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos, categories = [] }: { storeSlug: string; initial: EditorInitial; storeUrl?: string | null; copyPhotos?: CopyPhotos; categories?: CategoryOpt[] }) {
   const router = useRouter()
   const toast = useToast()
   const [info, setInfo] = useState({
@@ -40,6 +42,8 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
   const [levels, setLevels] = useState<Level[]>(initial.levels)
   const [nodes, setNodesState] = useState<TreeNode[]>(initial.nodes)
   const [images, setImages] = useState<GalleryImage[]>(initial.images)
+  const [allCats, setAllCats] = useState<CategoryOpt[]>(categories)
+  const [categoryIds, setCategoryIdsState] = useState<string[]>(() => initial.categoryIds.filter((id) => categories.some((c) => c.id === id)))
   const [updatedAt, setUpdatedAt] = useState(initial.updatedAt)
   const [savedNodeIds, setSavedNodeIds] = useState(() => new Set(initial.nodes.map((n) => n.id)))
   const [dirty, setDirty] = useState(!!copyPhotos) // a filled-in copy is unsaved work
@@ -56,6 +60,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
   const set = (k: keyof typeof info, v: string | boolean) => { setInfo((x) => ({ ...x, [k]: v })); setDirty(true); setErrors((e) => ({ ...e, [k]: '' })) }
   const setNodes = (fn: (n: TreeNode[]) => TreeNode[]) => { setNodesState(fn); setDirty(true) }
   const setLevelsDirty = (l: Level[]) => { setLevels(l); setDirty(true) }
+  const setCategoryIds = (ids: string[]) => { setCategoryIdsState(ids); setDirty(true) }
   const setPending = (fn: (p: PendingPhoto[]) => PendingPhoto[]) => { setPendingState(fn); setDirty(true) }
   const setImagesSaved = (fn: (i: GalleryImage[]) => GalleryImage[]) => { setImages(fn); setPhotosSaved(true) }
 
@@ -101,7 +106,7 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
     const payload = {
       updatedAt: updatedAt ?? undefined, sku: info.sku, title: info.title, descriptionHtml: textToHtml(info.description), gstRate: Number(info.gstRate), hsn: info.hsn,
       unit: info.unit || 'pcs', minOrderQty: Number(info.minOrderQty) || 1, basePricePaise, mrpPaise: info.mrp ? toPaise(info.mrp) : null,
-      lowStockAt: Number(info.lowStockAt) || 0, status: info.live ? 'active' : 'draft', levels, nodes: filled,
+      lowStockAt: Number(info.lowStockAt) || 0, status: info.live ? 'active' : 'draft', levels, nodes: filled, categoryIds,
       stock: levels.length || info.stock.trim() === '' ? null : Math.max(0, Math.trunc(Number(info.stock) || 0)),
       ...(!initial.id && copyPhotos ? { copyPhotos: { ...copyPhotos, galleries: copyPhotos.galleries.filter((g) => keepGallery(g.to)) } } : {}),
     }
@@ -195,6 +200,13 @@ export function ProductEditor({ storeSlug, initial, storeUrl, copyPhotos }: { st
                   </div>}
                 </>
               )}
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader title="Categories" description="Pick one or more. Customers filter by them on your store." />
+            <CardBody>
+              <CategoryPicker storeSlug={storeSlug} all={allCats} setAll={setAllCats} value={categoryIds} onChange={setCategoryIds} disabled={archived} />
+              {errors.categoryIds && <p className="mt-2 text-sm font-medium text-rose-600">{errors.categoryIds}</p>}
             </CardBody>
           </Card>
           <Card>

@@ -7,10 +7,12 @@
 --   • platform/0001_platform.sql
 --   • platform/0002_own_storage.sql
 --   • platform/0003_hero_image.sql
+--   • platform/0004_limits.sql
 --   • store/0001_store.sql
 --   • store/0002_quotes_inventory.sql
 --   • store/0003_lock_data_api.sql
 --   • store/0004_wishlist.sql
+--   • store/0005_product_categories.sql
 --
 -- How: Supabase → SQL Editor → New query → paste this whole file → Run.
 -- Safe to run again: finished steps are skipped. Then run 02_start_data.sql once.
@@ -355,6 +357,27 @@ alter table storage_objects add constraint storage_objects_kind_check
 $m_platform_0003_hero_image_sql$;
   insert into _platform_migrations (version, checksum) values ('platform/0003_hero_image.sql', '16259d38781f4ee8072f9767551fe5c2155d509f7fd647ced2242c76bef87e6f');
   raise notice 'applied platform/0003_hero_image.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- platform/0004_limits.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'platform/0004_limits.sql') then
+    raise notice 'skip platform/0004_limits.sql (already applied)';
+    return;
+  end if;
+  execute $m_platform_0004_limits_sql$
+-- Master admin limits.
+--   admin_profiles.max_stores: how many stores a seller may have (null = no limit).
+--   stores.product_limit: exact product limit for one store, set by the master; it replaces
+--   "plan limit + extra products" while set (null = follow the plan).
+alter table admin_profiles add column if not exists max_stores int check (max_stores is null or max_stores >= 1);
+alter table stores add column if not exists product_limit int check (product_limit is null or product_limit >= 1);
+$m_platform_0004_limits_sql$;
+  insert into _platform_migrations (version, checksum) values ('platform/0004_limits.sql', 'da4479e5b4ee738985b41077db38927cc15e056e3a24660877077a40ed9fca57');
+  raise notice 'applied platform/0004_limits.sql';
 end $outer$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -819,6 +842,40 @@ alter table wishlist_items enable row level security;
 $m_store_0004_wishlist_sql$;
   insert into _platform_migrations (version, checksum) values ('store/0004_wishlist.sql', '664d51490bde4b7fc2658aadd87b22cdd5f7db2453c8b58898656582a50fcb7f');
   raise notice 'applied store/0004_wishlist.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- store/0005_product_categories.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'store/0005_product_categories.sql') then
+    raise notice 'skip store/0005_product_categories.sql (already applied)';
+    return;
+  end if;
+  execute $m_store_0005_product_categories_sql$
+-- A product can be in many categories (Sarees, Cotton, New arrivals…). Sellers manage a simple list
+-- (categories.position = order on the store's home page). products.category_id is no longer used.
+create table if not exists product_categories (
+  store_id uuid not null,
+  product_id uuid not null,
+  category_id uuid not null,
+  primary key (product_id, category_id),
+  foreign key (store_id, product_id) references products (store_id, id) on delete cascade,
+  foreign key (store_id, category_id) references categories (store_id, id) on delete cascade
+);
+create index if not exists product_categories_category_idx on product_categories (store_id, category_id);
+
+-- Keep any category already set the old way.
+insert into product_categories (store_id, product_id, category_id)
+  select store_id, id, category_id from products where category_id is not null
+  on conflict do nothing;
+
+-- Same lock as 0003: no Supabase Data API access.
+alter table product_categories enable row level security;
+$m_store_0005_product_categories_sql$;
+  insert into _platform_migrations (version, checksum) values ('store/0005_product_categories.sql', 'f14eaf871bf4e40b1e7d67680e2bc151e3720b9a201f84325e7d962388b566dd');
+  raise notice 'applied store/0005_product_categories.sql';
 end $outer$;
 
 commit;

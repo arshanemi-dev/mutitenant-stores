@@ -29,10 +29,11 @@ function useAction(storeId: string) {
 
 const MODES = [['upi', 'UPI'], ['bank', 'Bank transfer'], ['cash', 'Cash'], ['cheque', 'Cheque'], ['razorpay', 'Razorpay'], ['other', 'Other']]
 
-export function SubscriptionActions({ storeId, plans, hasRunning, scheduled }: { storeId: string; plans: PlanOpt[]; hasRunning: boolean; scheduled: boolean }) {
+/** compact: only a small Renew / Activate button (stores list); currentPlanId: pre-selected in the dialog. */
+export function SubscriptionActions({ storeId, plans, hasRunning, scheduled, compact = false, currentPlanId }: { storeId: string; plans: PlanOpt[]; hasRunning: boolean; scheduled: boolean; compact?: boolean; currentPlanId?: string | null }) {
   const { busy, run, toast } = useAction(storeId)
   const [open, setOpen] = useState<'renew' | 'change' | null>(null)
-  const [planId, setPlanId] = useState(plans[0]?.id ?? '')
+  const [planId, setPlanId] = useState(plans.find((p) => p.id === currentPlanId)?.id ?? plans[0]?.id ?? '')
   const [discount, setDiscount] = useState('')
   const [paid, setPaid] = useState(true)
   const [mode, setMode] = useState('upi')
@@ -47,11 +48,16 @@ export function SubscriptionActions({ storeId, plans, hasRunning, scheduled }: {
   }
   return (
     <>
-      <Button variant="outline" icon={<ArrowUpDown className="size-4" />} onClick={() => setOpen('change')}>Change plan now</Button>
-      <Button icon={<RefreshCw className="size-4" />} onClick={() => setOpen('renew')} disabled={scheduled} title={scheduled ? 'A renewal is already scheduled' : undefined}>Renew</Button>
-      <Modal open={!!open} onClose={() => setOpen(null)} title={open === 'renew' ? 'Renew plan' : 'Change plan now'}
+      {compact ? (
+        scheduled ? <span className="text-xs text-sky-700">Renewal scheduled</span>
+          : <Button size="xs" variant={hasRunning ? 'outline' : 'primary'} icon={<RefreshCw className="size-3.5" />} onClick={() => setOpen('renew')}>{hasRunning ? 'Renew' : 'Activate'}</Button>
+      ) : <>
+        <Button variant="outline" icon={<ArrowUpDown className="size-4" />} onClick={() => setOpen('change')}>Change plan now</Button>
+        <Button icon={<RefreshCw className="size-4" />} onClick={() => setOpen('renew')} disabled={scheduled} title={scheduled ? 'A renewal is already scheduled' : undefined}>Renew</Button>
+      </>}
+      <Modal open={!!open} onClose={() => setOpen(null)} title={open === 'renew' ? (hasRunning ? 'Renew plan' : 'Activate plan') : 'Change plan now'}
         description={open === 'renew' ? (hasRunning ? 'The new period starts the day after the current one ends.' : 'The new period starts today and the store opens again.') : 'The new period starts today. If the new limit is smaller, extra products are archived (not deleted).'}
-        footer={<><Button variant="outline" onClick={() => setOpen(null)}>Cancel</Button><Button loading={busy} onClick={submit}>{open === 'renew' ? 'Renew' : 'Change plan'}</Button></>}>
+        footer={<><Button variant="outline" onClick={() => setOpen(null)}>Cancel</Button><Button loading={busy} onClick={submit}>{open === 'renew' ? (hasRunning ? 'Renew' : 'Activate') : 'Change plan'}</Button></>}>
         <div className="space-y-4">
           <Select label="Plan" value={planId} onChange={(e) => setPlanId(e.target.value)}>
             {plans.map((p) => <option key={p.id} value={p.id}>{p.name} — {formatINR(p.pricePaise, { decimals: false })} · {p.maxProducts} products</option>)}
@@ -104,13 +110,18 @@ export function PaymentActions({ storeId, subs }: { storeId: string; subs: Array
   )
 }
 
-export function StorageSettings({ storeId, mode: savedMode, quotaGb, extra, suspended, r2Ready, r2Folder }: { storeId: string; mode: 'supabase' | 'r2' | 'own_supabase'; quotaGb: number; extra: number; suspended: boolean; r2Ready: boolean; r2Folder: string }) {
+export function StorageSettings({ storeId, mode: savedMode, quotaGb, extra, productLimit, planLimit, used, suspended, r2Ready, r2Folder }: { storeId: string; mode: 'supabase' | 'r2' | 'own_supabase'; quotaGb: number; extra: number; productLimit: number | null; planLimit: number; used: number; suspended: boolean; r2Ready: boolean; r2Folder: string }) {
   const ownSupabase = savedMode === 'own_supabase'
   const mode = ownSupabase ? 'supabase' : savedMode
-  const { busy, run } = useAction(storeId)
+  const { busy, run, toast } = useAction(storeId)
   const [m, setM] = useState(mode)
   const [q, setQ] = useState(String(Math.round(quotaGb * 100) / 100))
   const [x, setX] = useState(String(extra))
+  const [exact, setExact] = useState(productLimit ? String(productLimit) : '')
+  const exactN = exact.trim() ? Math.max(1, Math.trunc(Number(exact) || 0)) : null
+  const willHave = exactN ?? planLimit + (Number(x) || 0)
+  const limits = { extraProductSlots: Number(x) || 0, productLimit: exactN }
+  const afterSave = (r: any) => r?.archived && toast.info(`${r.archived} products were archived to fit the new limit`)
   return (
     <div className="space-y-4">
       {ownSupabase ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">Photos are in the <b>seller’s own Supabase</b> (1 GB). Change it in the box below.</p> : <Select label="Storage" value={m} onChange={(e) => { const v = e.target.value as typeof m; setM(v); if (v === 'supabase') setQ('1') }}>
@@ -126,9 +137,12 @@ export function StorageSettings({ storeId, mode: savedMode, quotaGb, extra, susp
       )}
       <div className="grid grid-cols-2 gap-3">
         <Input label="Limit" type="number" min={0.1} step={0.5} value={q} onChange={(e) => setQ(e.target.value)} suffix="GB" disabled={m === 'supabase' || ownSupabase} />
-        <Input label="Extra products" type="number" min={0} value={x} onChange={(e) => setX(e.target.value)} hint="On top of the plan" />
+        <Input label="Extra products" type="number" min={0} value={x} onChange={(e) => setX(e.target.value)} hint="On top of the plan" disabled={exactN !== null} />
       </div>
-      <Button full variant="outline" loading={busy} onClick={() => run(ownSupabase ? { action: 'settings', extraProductSlots: Number(x) } : { action: 'settings', storageMode: m, storageQuotaGb: Number(q), extraProductSlots: Number(x) }, 'Store settings saved')}>Save</Button>
+      <Input label="Exact product limit" type="number" min={1} value={exact} onChange={(e) => setExact(e.target.value)} placeholder={`Follow the plan (${planLimit} + extra)`}
+        hint={exactN !== null ? `This store can have ${exactN} products, whatever the plan. Clear it to follow the plan.` : `Empty = plan limit + extra = ${planLimit + (Number(x) || 0)} products.`} />
+      {willHave < used && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">The store has {used} live products. Saving archives {used - willHave} of them (the least recently edited) to fit {willHave}.</p>}
+      <Button full variant="outline" loading={busy} onClick={() => run(ownSupabase ? { action: 'settings', ...limits } : { action: 'settings', storageMode: m, storageQuotaGb: Number(q), ...limits }, 'Store settings saved', afterSave)}>Save</Button>
       <div className="border-t border-zinc-100 pt-4">
         <Switch checked={suspended} onChange={(v) => run({ action: 'settings', suspended: v }, v ? 'Store suspended' : 'Store un-suspended')} label="Suspend store" description="Closes the storefront at once, whatever the plan." />
       </div>

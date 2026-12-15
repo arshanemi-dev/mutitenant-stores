@@ -74,14 +74,14 @@ export default async function StoreDetail({ params }: { params: Promise<{ id: st
               </div>
             )}
             {usage.scheduled && <p className="mt-5 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-800">Renewal scheduled: <b>{usage.scheduled.plan_name}</b> from {formatDate(usage.scheduled.starts_at)}.</p>}
-            <Meter className="mt-6" value={usage.used} max={usage.limit} label="Products live" detail={`${usage.used} of ${usage.limit}${usage.extra ? ` (incl. ${usage.extra} extra)` : ''}`} />
+            <Meter className="mt-6" value={usage.used} max={usage.limit} label="Products live" detail={`${usage.used} of ${usage.limit}${usage.override ? ' (exact limit set by you)' : usage.extra ? ` (incl. ${usage.extra} extra)` : ''}`} />
           </CardBody>
         </Card>
         <Card>
           <CardHeader title="Storage & limits" />
           <CardBody className="space-y-5">
             <Meter value={d.usage.usedBytes} max={d.usage.quotaBytes} label={s.storage_mode === 'r2' ? 'Platform R2' : s.storage_mode === 'own_supabase' ? 'Seller’s Supabase' : 'Own storage'} detail={`${formatBytes(d.usage.usedBytes)} of ${formatBytes(d.usage.quotaBytes)}`} />
-            <StorageSettings storeId={id} mode={s.storage_mode} quotaGb={Number(s.storage_quota_bytes) / 1024 ** 3} extra={s.extra_product_slots} suspended={s.status === 'suspended'}
+            <StorageSettings storeId={id} mode={s.storage_mode} quotaGb={Number(s.storage_quota_bytes) / 1024 ** 3} extra={s.extra_product_slots} productLimit={s.product_limit ?? null} planLimit={usage.planLimit} used={usage.used} suspended={s.status === 'suspended'}
               r2Ready={r2Configured()} r2Folder={`${env.R2_BUCKET ?? 'bucket'}/${s.admin_id}/${s.id}/`} />
           </CardBody>
         </Card>

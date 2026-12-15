@@ -23,7 +23,7 @@ export default async function NewStorePage({ searchParams }: { searchParams: Pro
         <Notice title="Create an admin first" action={<Button size="sm" href="/master/admins/new">New admin</Button>}>A store always belongs to an admin.</Notice>
       ) : (
         <NewStoreForm
-          admins={admins.map((a: any) => ({ id: a.id, label: `${a.name} — ${a.company_name}`, status: a.status }))}
+          admins={admins.map((a: any) => ({ id: a.id, label: `${a.name} — ${a.company_name}`, status: a.status, full: !!a.max_stores && a.stores >= a.max_stores }))}
           plans={plans.map((p) => ({ id: p.id, name: p.name, period: p.billing_period, pricePaise: Number(p.price_paise), maxProducts: p.max_products }))}
           domain={env.PLATFORM_DOMAIN} today={today} adminId={adminId}
         />

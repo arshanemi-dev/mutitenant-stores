@@ -14,7 +14,8 @@
     "db:sql": "node scripts/build-supabase-sql.mjs",
     "setup:accounts": "node --env-file=.env.setup.local scripts/setup-accounts.mjs",
     "domain:map": "node --env-file=.env.vercel.local scripts/map-domain.mjs",
-    "r2:cors": "node --env-file=.env.vercel.local scripts/r2-cors.mjs"
+    "r2:cors": "node --env-file=.env.vercel.local scripts/r2-cors.mjs",
+    "catalog:blousekart": "node --env-file=.env.vercel.local scripts/blousekart-catalog.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1187.0",
