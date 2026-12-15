@@ -61,6 +61,30 @@ async function vercelAdd(host: string) {
   throw new ApiError(r.status === 409 ? 409 : 502, `Vercel: ${vercelError(r.data, 'could not add the domain')}`)
 }
 
+const platformRoot = () => env.PLATFORM_DOMAIN.toLowerCase().replace(/:\d+$/, '')
+/** blousekart.com ↔ www.blousekart.com: the other name of the pair, or null for any other host. */
+function rootTwin(host: string) {
+  const p = platformRoot()
+  return host === p ? `www.${p}` : host === `www.${p}` ? p : null
+}
+
+/**
+ * The platform's bare domain opens a store: the claimed name must serve the site (no Vercel redirect,
+ * e.g. the default blousekart.com → www) and its twin must redirect to it (308), never to app.
+ */
+async function vercelPointRoot(host: string) {
+  const twin = rootTwin(host)
+  if (!twin) return
+  const at = (h: string) => `/v9/projects/${project()}/domains/${encodeURIComponent(h)}`
+  const main = await vercel('PATCH', at(host), { redirect: null, redirectStatusCode: null })
+  if (main.status !== 200) throw new ApiError(502, `Vercel: ${vercelError(main.data, `could not stop ${host} redirecting`)}`)
+  const cur = await vercel<any>('GET', at(twin))
+  const r = cur.status === 404
+    ? await vercel('POST', `/v10/projects/${project()}/domains`, { name: twin, redirect: host, redirectStatusCode: 308 })
+    : cur.data?.redirect === host ? cur : await vercel('PATCH', at(twin), { redirect: host, redirectStatusCode: 308 })
+  if (r.status !== 200) throw new ApiError(502, `Vercel: ${vercelError(r.data, `could not redirect ${twin} to ${host}`)}`)
+}
+
 async function vercelCheck(host: string): Promise<{ ok: boolean; records: DnsRecord[]; error?: string }> {
   const name = encodeURIComponent(host)
   let pd = await vercel<any>('GET', `/v9/projects/${project()}/domains/${name}`)
@@ -133,7 +157,7 @@ export async function addDomain(db: Db, storeId: string, raw: string, actorId: s
   if ('error' in c) throw new ApiError(400, c.error, 'bad_domain', { host: c.error })
   const [{ n }] = await db.query<{ n: number }>(`select count(*)::int as n from store_domains where store_id = $1 and kind = 'custom' and status <> 'removed'`, [storeId])
   if (n >= 5) throw new ApiError(400, 'A store can have up to 5 own domains')
-  if (vercelConfigured()) await vercelAdd(c.host)
+  if (vercelConfigured()) { await vercelAdd(c.host); await vercelPointRoot(c.host) }
   let row: DomainRow
   try {
     ;[row] = await db.query<DomainRow>(`insert into store_domains (store_id, host, kind, status, is_primary) values ($1, $2, 'custom', 'pending', false) returning *`, [storeId, c.host])
@@ -164,7 +188,8 @@ export async function removeDomain(db: Db, storeId: string, domainId: string, ac
     if (d.is_primary) await q.query(`update store_domains set is_primary = true where store_id = $1 and kind = 'subdomain' and status = 'active'`, [storeId])
     await audit(q, { actorType: 'master', actorId, storeId, action: 'domain.remove', targetType: 'domain', targetId: d.id, before: { host: d.host } })
   })
-  if (vercelConfigured()) {
+  // The platform's own bare domain stays on Vercel (unclaimed, it sends visitors to the app).
+  if (vercelConfigured() && !rootTwin(d.host)) {
     const r = await vercel('DELETE', `/v9/projects/${project()}/domains/${encodeURIComponent(d.host)}`)
     if (r.status !== 200 && r.status !== 404) console.warn('[domains] Vercel remove failed', d.host, vercelError(r.data, String(r.status)))
   }
