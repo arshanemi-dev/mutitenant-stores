@@ -170,6 +170,7 @@ function FilterPanel({ groups, facts, picked, keep, priceBounds, onClose }: {
 }
 
 const SHOW = 12
+const COLOR_ROW = 5
 
 function GroupSection({ group: g, picked, counts, defaultOpen, onToggle, onClear }: {
   group: FilterGroup; picked: Picked; counts: Map<string, number>; defaultOpen: boolean
@@ -181,7 +182,9 @@ function GroupSection({ group: g, picked, counts, defaultOpen, onToggle, onClear
   const sel = picked.o[g.key] ?? []
   const q = find.trim().toLowerCase()
   const shown = g.options.filter((o) => !q || o.label.toLowerCase().includes(q))
-  const visible = all || q ? shown : shown.slice(0, SHOW)
+  // Folded: colours show one row, other groups 12; picked options always stay visible.
+  const limit = g.kind === 'color' ? COLOR_ROW : SHOW
+  const visible = all || q ? shown : [...shown.slice(0, limit), ...shown.slice(limit).filter((o) => sel.includes(o.key))]
   const body = `${g.key}-options`
 
   return (
@@ -204,7 +207,7 @@ function GroupSection({ group: g, picked, counts, defaultOpen, onToggle, onClear
             </label>
           )}
           {g.kind === 'color' ? (
-            <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-5 gap-1.5">
               {visible.map((o) => {
                 const on = sel.includes(o.key), c = counts.get(o.key) ?? 0
                 return (
@@ -247,9 +250,9 @@ function GroupSection({ group: g, picked, counts, defaultOpen, onToggle, onClear
               })}
             </ul>
           )}
-          {!q && shown.length > SHOW && (
-            <button type="button" onClick={() => setAll(!all)} className="mt-2 text-xs font-semibold text-st-primary hover:underline">
-              {all ? 'Show less' : `Show all ${shown.length}`}
+          {!q && shown.length > limit && (
+            <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-st-primary hover:underline">
+              {all ? 'Show less' : `Show ${shown.length - limit} more ${g.kind === 'color' ? 'colours' : 'options'}`}<ChevronDown className={`size-3.5 transition ${all ? 'rotate-180' : ''}`} />
             </button>
           )}
           {q && shown.length === 0 && <p className="text-xs text-st-muted">No {g.label.toLowerCase()} matches “{find}”.</p>}
@@ -261,12 +264,7 @@ function GroupSection({ group: g, picked, counts, defaultOpen, onToggle, onClear
 
 function PriceSection({ bounds, draft, setDraft }: { bounds: [number, number]; draft: Picked; setDraft: React.Dispatch<React.SetStateAction<Picked>> }) {
   const [lo, hi] = bounds
-  // Four quick bands across the store's own price range, on round numbers.
-  const step = Math.max(50, Math.round((hi - lo) / 4 / 50) * 50)
-  const bands: Array<[number | null, number | null]> = []
-  for (let a = Math.floor(lo / 50) * 50; a < hi && bands.length < 4; a += step) bands.push([bands.length ? a : null, bands.length === 3 ? null : a + step])
   const num = (s: string) => (s === '' ? null : Math.max(0, Math.round(Number(s)) || 0))
-  const sameBand = (b: [number | null, number | null]) => draft.pmin === b[0] && draft.pmax === b[1]
   // Slider: handles snap to round steps; at either end the limit is off (null).
   const sliderStep = hi - lo > 2000 ? 50 : hi - lo > 200 ? 10 : 1
   const from = Math.min(Math.max(draft.pmin ?? lo, lo), hi), to = Math.max(Math.min(draft.pmax ?? hi, hi), lo)
@@ -296,16 +294,6 @@ function PriceSection({ bounds, draft, setDraft }: { bounds: [number, number]; d
           <input inputMode="numeric" aria-label="Highest price" placeholder={`${hi}`} value={draft.pmax ?? ''} onChange={(e) => setDraft((d) => ({ ...d, pmax: num(e.target.value.replace(/\D/g, '')) }))}
             className="h-10 w-full rounded-st border border-st-border bg-st-bg pl-7 pr-2 text-sm outline-none focus:border-st-primary" /></label>
       </div>
-      {bands.length > 1 && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {bands.map((b, i) => (
-            <button key={i} type="button" onClick={() => setDraft((d) => (sameBand(b) ? { ...d, pmin: null, pmax: null } : { ...d, pmin: b[0], pmax: b[1] }))} aria-pressed={sameBand(b)}
-              className={chip(sameBand(b)) + ' !h-8 !text-xs'}>
-              {b[0] == null ? `Under ${money(b[1]!)}` : b[1] == null ? `${money(b[0])}+` : `${money(b[0])} – ${money(b[1])}`}
-            </button>
-          ))}
-        </div>
-      )}
     </section>
   )
 }
