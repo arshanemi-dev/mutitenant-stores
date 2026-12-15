@@ -3,7 +3,7 @@ import { BadgeCheck, Building2, Mail, MapPin, MessageCircle } from 'lucide-react
 import { getStorefront } from '@/lib/server/repos/stores'
 import { stateName } from '@/lib/shared/gstin'
 
-export const metadata = { title: 'Company' }
+export const metadata = { title: 'About us' }
 
 export default async function About({ params }: { params: Promise<{ site: string }> }) {
   const sf = await getStorefront(decodeURIComponent((await params).site))
