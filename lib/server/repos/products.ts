@@ -343,7 +343,7 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
           from product_images i where i.product_id = p.id) as images,
        (select coalesce(json_agg(pc.category_id), '[]') from product_categories pc where pc.product_id = p.id) as cats,
        (select coalesce(json_agg(json_build_object('depth', l.depth, 'name', l.name, 'kind', l.kind) order by l.depth), '[]') from product_levels l where l.product_id = p.id) as lv
-     from visible p where true ${search}`, params)
+     from visible p where true ${search} order by p.position desc, p.created_at desc`, params)
   const cards = rows.map((r) => {
     const nodes = (typeof r.nodes === 'string' ? JSON.parse(r.nodes) : r.nodes) as TreeNode[]
     const images = (typeof r.images === 'string' ? JSON.parse(r.images) : r.images) as Array<{ galleryId: string; position: number; variants: Record<string, string> }>
@@ -360,6 +360,8 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
   })
   if (o.sort === 'price_asc') cards.sort((a, b) => a.priceMin - b.priceMin)
   else if (o.sort === 'price_desc') cards.sort((a, b) => b.priceMax - a.priceMax)
+  else if (o.sort === 'oldest') cards.reverse()
+  else if (o.sort === 'name') cards.sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true }))
   return cards
 }
 
@@ -429,6 +431,7 @@ export async function listStoreCatalog(q: Queryable, storeId: string, o: { searc
   if (o.sort === 'price_asc' || o.sort === 'price_desc') {
     const low = (p: QuickProduct) => priceRange(p.nodes, p.basePricePaise)[0]
     out.sort((a, b) => (o.sort === 'price_asc' ? low(a) - low(b) : low(b) - low(a)))
-  }
+  } else if (o.sort === 'oldest') out.reverse()
+  else if (o.sort === 'name') out.sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true }))
   return out
 }

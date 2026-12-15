@@ -17,6 +17,7 @@
     "password:set:local": "node scripts/set-password.mjs --local",
     "domain:map": "node --env-file=.env.vercel.local scripts/map-domain.mjs",
     "r2:cors": "node --env-file=.env.vercel.local scripts/r2-cors.mjs",
+    "categories:assign": "node --env-file=.env.vercel.local scripts/assign-categories.mjs",
     "catalog:blousekart": "node --env-file=.env.vercel.local scripts/blousekart-catalog.mjs"
   },
   "dependencies": {

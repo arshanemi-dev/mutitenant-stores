@@ -1,12 +1,12 @@
 import Link from 'next/link'
-import { ChevronRight, PackageSearch, Search } from 'lucide-react'
+import { ArrowRight, ChevronRight, PackageSearch, Search } from 'lucide-react'
 import { notFound } from 'next/navigation'
 import { getDb } from '@/lib/server/db'
 import { getStorefront, isOpenForOrders } from '@/lib/server/repos/stores'
 import { listStoreCatalog, listStoreProducts } from '@/lib/server/repos/products'
 import { planUsage } from '@/lib/server/repos/subscriptions'
 import { listStoreCategories } from '@/lib/server/repos/categories'
-import { buildGroups, emptyPicked, filterHref, matches, parsePicked, pickedCount, productFact, productOptions, type Fact } from '@/lib/shared/storeFilters'
+import { parseSort, buildGroups, emptyPicked, filterHref, matches, parsePicked, pickedCount, productFact, productOptions, type Fact } from '@/lib/shared/storeFilters'
 import { ProductCard } from '@/components/store/ProductCard'
 import { StoreClosed } from '@/components/store/StoreClosed'
 import { QuickProductCard } from '@/components/store/QuickProductCard'
@@ -22,7 +22,7 @@ export default async function StoreHome({ params, searchParams }: { params: Prom
   const name = sf.settings.profile.displayName || sf.store.name
   if (!isOpenForOrders(sf.store)) return <StoreClosed name={name} status={sf.store.status} />
   const sp = await searchParams
-  const q = one(sp.q), sort = one(sp.sort)
+  const q = one(sp.q), sort = parseSort(one(sp.sort)) || undefined
   const db = await getDb()
   const [usage, categories] = await Promise.all([planUsage(db, sf.store.id), listStoreCategories(db, sf.store.id)])
   const quick = sf.settings.theme.layout === 'quick'
@@ -63,24 +63,21 @@ export default async function StoreHome({ params, searchParams }: { params: Prom
     <>
       {!filtered && <StoreHero profile={sf.settings.profile} name={name} />}
       <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-xl font-bold tracking-tight">{sections.length ? 'Shop by category' : heading} {!sections.length && <span className="ml-1 text-sm font-medium text-st-muted">{count}</span>}</h2>
-          <form className="flex flex-wrap gap-2 sm:flex-nowrap" role="search">
-            <label className="relative min-w-0 basis-full sm:w-72 sm:basis-auto sm:flex-none">
+        <StoreFilters groups={groups} facts={facts} picked={picked} keep={keep} priceBounds={priceBounds}
+          heading={<h2 className="text-xl font-bold tracking-tight">{sections.length ? 'Shop by category' : heading} {!sections.length && <span className="ml-1 text-sm font-medium text-st-muted">{count}</span>}</h2>}
+          search={
+            <form className="relative min-w-0 flex-1 sm:w-80 sm:flex-none" role="search">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-st-muted" />
-              <input name="q" defaultValue={q} placeholder="Search products" aria-label="Search products" className="h-10 w-full rounded-st border border-st-border bg-st-card pl-9 pr-3 text-sm outline-none focus:border-st-primary focus:ring-4 focus:ring-st-primary/15" />
-            </label>
-            {Object.entries(picked.o).map(([k, v]) => v.length > 0 && <input key={k} type="hidden" name={k} value={v.join(',')} />)}
-            {picked.stock && <input type="hidden" name="stock" value="1" />}
-            {picked.pmin != null && <input type="hidden" name="pmin" value={picked.pmin} />}
-            {picked.pmax != null && <input type="hidden" name="pmax" value={picked.pmax} />}
-            <select name="sort" defaultValue={sort ?? ''} aria-label="Sort" className="h-10 flex-1 rounded-st sm:flex-none border border-st-border bg-st-card px-3 text-sm outline-none focus:border-st-primary">
-              <option value="">Newest</option><option value="price_asc">Price: low to high</option><option value="price_desc">Price: high to low</option>
-            </select>
-            <button className="h-10 rounded-st bg-st-primary px-4 text-sm font-semibold text-st-on-primary">Go</button>
-          </form>
-        </div>
-        <StoreFilters groups={groups} facts={facts} picked={picked} keep={keep} priceBounds={priceBounds} />
+              <input name="q" defaultValue={q} placeholder="Search products" aria-label="Search products" enterKeyHint="search"
+                className="h-10 w-full rounded-st border border-st-border bg-st-card pl-9 pr-11 text-sm outline-none focus:border-st-primary focus:ring-4 focus:ring-st-primary/15" />
+              {Object.entries(picked.o).map(([k, v]) => v.length > 0 && <input key={k} type="hidden" name={k} value={v.join(',')} />)}
+              {picked.stock && <input type="hidden" name="stock" value="1" />}
+              {picked.pmin != null && <input type="hidden" name="pmin" value={picked.pmin} />}
+              {picked.pmax != null && <input type="hidden" name="pmax" value={picked.pmax} />}
+              {sort && <input type="hidden" name="sort" value={sort} />}
+              <button aria-label="Search" className="absolute right-1 top-1 grid size-8 place-items-center rounded-st bg-st-primary text-st-on-primary"><ArrowRight className="size-4" /></button>
+            </form>
+          } />
         {sections.map((sec) => (
           <div key={sec.id} className="mt-8">
             <div className="flex items-center justify-between gap-3">

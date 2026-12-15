@@ -4,21 +4,23 @@ import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'reac
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowUpDown, Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
 import {
-  emptyPicked, filterHref, matches, optionCounts, pickedCount, toggled,
-  type Fact, type FilterGroup, type Picked,
+  SORTS, emptyPicked, filterHref, matches, optionCounts, pickedCount, toggled,
+  type Fact, type SortValue, type FilterGroup, type Picked,
 } from '@/lib/shared/storeFilters'
 
 type Keep = { q?: string; sort?: string }
 const money = (r: number) => `₹${r.toLocaleString('en-IN')}`
 
 /**
- * The store's filter bar: a "Filters" button that opens a panel with every group (multi-select,
- * live counts, Apply), quick category chips, and the picked filters as removable chips.
+ * The store's product toolbar: heading, then search and a "Filters" button on one line. The button opens
+ * a panel with sorting and every filter group (multi-select, live counts, Apply). Below: quick category
+ * chips and the picked filters as removable chips.
  */
-export function StoreFilters({ groups, facts, picked, keep, priceBounds }: {
+export function StoreFilters({ groups, facts, picked, keep, priceBounds, heading, search }: {
   groups: FilterGroup[]; facts: Fact[]; picked: Picked; keep: Keep; priceBounds: [number, number]
+  heading: React.ReactNode; search: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const n = pickedCount(picked)
@@ -26,7 +28,6 @@ export function StoreFilters({ groups, facts, picked, keep, priceBounds }: {
   const href = (p: Picked) => filterHref(p, keep)
   const labelOf = (g: string, v: string) => groups.find((x) => x.key === g)?.options.find((o) => o.key === v)
   const hasPrice = priceBounds[1] > priceBounds[0]
-  if (!groups.length && !hasPrice && facts.every((f) => f.s)) return null
 
   const active: Array<{ key: string; label: React.ReactNode; to: Picked }> = []
   for (const g of groups) for (const v of picked.o[g.key] ?? []) {
@@ -37,35 +38,46 @@ export function StoreFilters({ groups, facts, picked, keep, priceBounds }: {
     active.push({ key: 'price', to: { ...picked, pmin: null, pmax: null }, label: <>{picked.pmin != null && picked.pmax != null ? `${money(picked.pmin)} – ${money(picked.pmax)}` : picked.pmin != null ? `From ${money(picked.pmin)}` : `Up to ${money(picked.pmax!)}`}</> })
   }
   if (picked.stock) active.push({ key: 'stock', to: { ...picked, stock: false }, label: 'In stock' })
+  const sortLabel = SORTS.find((x) => x.value === (keep.sort ?? ''))
+  const sorted = !!keep.sort && !!sortLabel
 
   return (
-    <div className="mt-4">
-      <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 scrollbar-thin sm:mx-0 sm:px-0">
-        <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-st-text/80 bg-st-card px-3.5 text-sm font-semibold hover:bg-st-text hover:text-st-card">
-          <SlidersHorizontal className="size-4" /> Filters
-          {n > 0 && <span className="rounded-full bg-st-primary px-1.5 text-xs leading-5 text-st-on-primary">{n}</span>}
-        </button>
-        {cats && (
-          <>
-            <span className="mx-1 h-5 w-px shrink-0 bg-st-border" />
-            <Link href={href({ ...picked, o: { ...picked.o, c: [] } })} scroll={false} className={chip(!(picked.o.c ?? []).length)}>All</Link>
-            {cats.options.map((o) => {
-              const on = (picked.o.c ?? []).includes(o.key)
-              return <Link key={o.key} href={href(toggled(picked, 'c', o.key))} scroll={false} rel="nofollow" aria-pressed={on} className={chip(on)}>{on && <Check className="size-3.5" strokeWidth={3} />}{o.label}</Link>
-            })}
-          </>
-        )}
+    <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {heading}
+        <div className="flex items-center gap-2">
+          {search}
+          <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={n ? `Filters and sort, ${n} on` : 'Filters and sort'}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-st border border-st-border bg-st-card px-3 text-sm font-semibold transition hover:border-st-primary">
+            <SlidersHorizontal className="size-4" /><span className="hidden sm:inline">Filters</span>
+            {(n > 0 || sorted) && <span className="grid min-w-5 place-items-center rounded-full bg-st-primary px-1 text-xs leading-5 text-st-on-primary">{n + (sorted ? 1 : 0)}</span>}
+          </button>
+        </div>
       </div>
-      {active.length > 0 && (
+      {cats && (
+        <div className="-mx-4 mt-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 scrollbar-thin sm:mx-0 sm:flex-wrap sm:px-0">
+          <Link href={href({ ...picked, o: { ...picked.o, c: [] } })} scroll={false} className={chip(!(picked.o.c ?? []).length)}>All</Link>
+          {cats.options.map((o) => {
+            const on = (picked.o.c ?? []).includes(o.key)
+            return <Link key={o.key} href={href(toggled(picked, 'c', o.key))} scroll={false} rel="nofollow" aria-pressed={on} className={chip(on)}>{on && <Check className="size-3.5" strokeWidth={3} />}{o.label}</Link>
+          })}
+        </div>
+      )}
+      {(active.length > 0 || sorted) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {sorted && (
+            <Link href={filterHref(picked, { q: keep.q })} scroll={false} rel="nofollow" aria-label="Remove sorting"
+              className="inline-flex h-7 items-center gap-1 rounded-full bg-st-primary/10 px-2.5 text-xs font-medium text-st-text hover:bg-st-primary/20">
+              <ArrowUpDown className="size-3" />{sortLabel!.label}<X className="size-3" />
+            </Link>
+          )}
           {active.map((a) => (
             <Link key={a.key} href={href(a.to)} scroll={false} rel="nofollow" aria-label="Remove filter"
               className="inline-flex h-7 items-center gap-1 rounded-full bg-st-primary/10 px-2.5 text-xs font-medium text-st-text hover:bg-st-primary/20">
               {a.label}<X className="size-3" />
             </Link>
           ))}
-          <Link href={href(emptyPicked())} scroll={false} className="ml-1 text-xs font-semibold text-st-primary hover:underline">Clear all</Link>
+          <Link href={filterHref(emptyPicked(), { q: keep.q })} scroll={false} className="ml-1 text-xs font-semibold text-st-primary hover:underline">Clear all</Link>
         </div>
       )}
       {open && <FilterPanel groups={groups} facts={facts} picked={picked} keep={keep} priceBounds={hasPrice ? priceBounds : null} onClose={() => setOpen(false)} />}
@@ -79,6 +91,7 @@ function FilterPanel({ groups, facts, picked, keep, priceBounds, onClose }: {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [draft, setDraft] = useState<Picked>(picked)
+  const [sort, setSort] = useState<SortValue>((keep.sort ?? '') as SortValue)
   const ref = useRef<HTMLDivElement>(null)
   const id = useId()
   const close = useRef(onClose)
@@ -98,7 +111,7 @@ function FilterPanel({ groups, facts, picked, keep, priceBounds, onClose }: {
   }, [])
 
   function apply() {
-    start(() => { router.push(filterHref(draft, keep), { scroll: false }) })
+    start(() => { router.push(filterHref(draft, { q: keep.q, sort: sort || undefined }), { scroll: false }) })
     onClose()
   }
 
@@ -109,13 +122,23 @@ function FilterPanel({ groups, facts, picked, keep, priceBounds, onClose }: {
         className="relative flex max-h-[92dvh] w-full flex-col rounded-t-st-lg bg-st-card text-st-text shadow-2xl outline-none animate-slide-up sm:max-h-none sm:max-w-md sm:rounded-none">
         <div className="flex items-center justify-between gap-3 border-b border-st-border px-5 py-4">
           <div>
-            <h2 id={id} className="text-lg font-bold">Filters</h2>
+            <h2 id={id} className="text-lg font-bold">Sort and filter</h2>
             <p className="text-xs text-st-muted">{total} of {facts.length} products</p>
           </div>
           <button type="button" onClick={onClose} className="-m-1 rounded-full p-1.5 text-st-muted hover:bg-st-primary/10 hover:text-st-text" aria-label="Close"><X className="size-5" /></button>
         </div>
 
         <div className="flex-1 divide-y divide-st-border overflow-y-auto overscroll-contain px-5 scrollbar-thin">
+          <section className="py-4">
+            <p className="text-sm font-semibold">Sort by</p>
+            <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Sort by">
+              {SORTS.map((o) => (
+                <button key={o.value} type="button" role="radio" aria-checked={sort === o.value} onClick={() => setSort(o.value)} className={chip(sort === o.value) + ' !h-8 !text-xs'}>
+                  {sort === o.value && <Check className="size-3.5" strokeWidth={3} />}{o.label}
+                </button>
+              ))}
+            </div>
+          </section>
           {groups.map((g, i) => (
             <GroupSection key={g.key} group={g} picked={draft} counts={optionCounts(facts, draft, g.key)} defaultOpen={i < 3 || !!draft.o[g.key]?.length}
               onToggle={(v) => setDraft((d) => toggled(d, g.key, v))} onClear={() => setDraft((d) => ({ ...d, o: { ...d.o, [g.key]: [] } }))} />
@@ -133,7 +156,7 @@ function FilterPanel({ groups, facts, picked, keep, priceBounds, onClose }: {
         </div>
 
         <div className="flex items-center gap-3 border-t border-st-border px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-          <button type="button" onClick={() => setDraft(emptyPicked())} disabled={!pickedCount(draft)}
+          <button type="button" onClick={() => { setDraft(emptyPicked()); setSort('') }} disabled={!pickedCount(draft) && !sort}
             className="h-11 rounded-st px-3 text-sm font-semibold text-st-text underline-offset-4 hover:underline disabled:opacity-40">Clear all</button>
           <button type="button" onClick={apply} disabled={pending || total === 0}
             className="h-11 flex-1 rounded-st bg-st-primary px-4 text-sm font-semibold text-st-on-primary shadow-sm transition hover:opacity-95 disabled:opacity-50">
@@ -244,6 +267,10 @@ function PriceSection({ bounds, draft, setDraft }: { bounds: [number, number]; d
   for (let a = Math.floor(lo / 50) * 50; a < hi && bands.length < 4; a += step) bands.push([bands.length ? a : null, bands.length === 3 ? null : a + step])
   const num = (s: string) => (s === '' ? null : Math.max(0, Math.round(Number(s)) || 0))
   const sameBand = (b: [number | null, number | null]) => draft.pmin === b[0] && draft.pmax === b[1]
+  // Slider: handles snap to round steps; at either end the limit is off (null).
+  const sliderStep = hi - lo > 2000 ? 50 : hi - lo > 200 ? 10 : 1
+  const from = Math.min(Math.max(draft.pmin ?? lo, lo), hi), to = Math.max(Math.min(draft.pmax ?? hi, hi), lo)
+  const pct = (v: number) => (hi > lo ? ((v - lo) / (hi - lo)) * 100 : 0)
 
   return (
     <section className="py-4">
@@ -251,6 +278,15 @@ function PriceSection({ bounds, draft, setDraft }: { bounds: [number, number]; d
         <span className="text-sm font-semibold">Price</span>
         {(draft.pmin != null || draft.pmax != null) && <button type="button" onClick={() => setDraft((d) => ({ ...d, pmin: null, pmax: null }))} className="text-xs font-semibold text-st-primary hover:underline">Clear</button>}
       </div>
+      <div className="relative mx-2.5 mt-4 h-6">
+        <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-st-border" />
+        <div className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-st-primary" style={{ left: `${pct(from)}%`, right: `${100 - pct(to)}%` }} />
+        <input type="range" className="dual-range" min={lo} max={hi} step={sliderStep} value={from} aria-label="Lowest price"
+          onChange={(e) => { const v = Math.min(Number(e.target.value), to); setDraft((d) => ({ ...d, pmin: v <= lo ? null : v })) }} />
+        <input type="range" className="dual-range" min={lo} max={hi} step={sliderStep} value={to} aria-label="Highest price"
+          onChange={(e) => { const v = Math.max(Number(e.target.value), from); setDraft((d) => ({ ...d, pmax: v >= hi ? null : v })) }} />
+      </div>
+      <div className="mt-1 flex justify-between text-[11px] text-st-muted"><span>{money(lo)}</span><span>{money(hi)}</span></div>
       <div className="mt-3 flex items-center gap-2">
         <label className="relative flex-1"><span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-st-muted">₹</span>
           <input inputMode="numeric" aria-label="Lowest price" placeholder={`${lo}`} value={draft.pmin ?? ''} onChange={(e) => setDraft((d) => ({ ...d, pmin: num(e.target.value.replace(/\D/g, '')) }))}

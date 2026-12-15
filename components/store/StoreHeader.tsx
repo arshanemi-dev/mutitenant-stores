@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Building2, ChevronDown, Heart, LayoutGrid, LogIn, LogOut, Package, ShoppingBag, UserRound } from 'lucide-react'
+import { ChevronDown, Heart, Home, Info, LogIn, LogOut, Package, ShoppingBag, UserRound } from 'lucide-react'
 import { api } from '@/lib/client/api'
 import { cn } from '@/lib/shared/cn'
 import { initials } from '@/lib/shared/text'
@@ -43,23 +43,24 @@ export function StoreHeader({ name, logo, customer }: { name: string; logo?: str
           <span className="truncate text-base font-bold tracking-tight sm:text-lg">{name}</span>
         </Link>
         <nav className="ml-4 hidden items-center gap-1 md:flex">
-          {link('/', 'Products', <LayoutGrid className="size-4" />)}
-          {loggedIn ? (
+          {link('/', 'Home', <Home className="size-4" />)}
+          {link('/about', 'About us', <Info className="size-4" />)}
+          {loggedIn && (
             <>
               {link('/wishlist', 'Wishlist', <Heart className="size-4" />, saved)}
               {link('/orders', 'My orders', <Package className="size-4" />)}
             </>
-          ) : link('/about', 'Company', <Building2 className="size-4" />)}
+          )}
         </nav>
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
-          {/* Phones: the menu lives in this bar as icons (logo = Products; orders and details are in the profile menu) */}
+          {/* Phones: the menu lives in this bar as icons (logo = Home; orders and details are in the profile menu) */}
           {loggedIn ? (
             <Link href="/wishlist" aria-label={`Wishlist, ${saved} saved`} className={cn('relative grid size-10 place-items-center rounded-full text-st-muted transition-colors hover:bg-st-primary/5 hover:text-st-text md:hidden', isOn(pathname, '/wishlist') && 'text-st-primary')}>
               <Heart className="size-5" />
               {saved > 0 && <span className="absolute right-0.5 top-0.5 grid min-w-4 place-items-center rounded-full bg-st-primary px-1 text-[10px] font-bold leading-4 text-st-on-primary tabular-nums">{saved > 99 ? '99+' : saved}</span>}
             </Link>
           ) : (
-            <Link href="/about" aria-label="Company details" className={cn('relative grid size-10 place-items-center rounded-full text-st-muted transition-colors hover:bg-st-primary/5 hover:text-st-text md:hidden', isOn(pathname, '/about') && 'text-st-primary')}><Building2 className="size-5" /></Link>
+            <Link href="/about" aria-label="About us" className={cn('relative grid size-10 place-items-center rounded-full text-st-muted transition-colors hover:bg-st-primary/5 hover:text-st-text md:hidden', isOn(pathname, '/about') && 'text-st-primary')}><Info className="size-5" /></Link>
           )}
           {!loggedIn && <Link href="/login" aria-label="Log in" className="flex items-center gap-2 rounded-st px-2.5 py-2 text-sm font-medium text-st-muted hover:text-st-text sm:px-3"><LogIn className="size-5 sm:size-4" /><span className="hidden sm:inline">Log in</span></Link>}
           <Link href="/cart" className={cn('relative flex items-center gap-2 rounded-st bg-st-primary px-3.5 py-2 text-sm font-semibold text-st-on-primary shadow-sm transition-transform hover:brightness-110', bump && 'scale-105')} aria-label={`Cart, ${count} items`}>
@@ -116,7 +117,7 @@ function ProfileMenu({ customer, saved }: { customer: NonNullable<Customer>; sav
           </div>
           <div className="py-1.5">
             {item('/account', <UserRound className="size-4" />, 'My details', 'Your name, shop, GSTIN and addresses')}
-            {item('/about', <Building2 className="size-4" />, 'Company details', 'Who you are buying from')}
+            {item('/about', <Info className="size-4" />, 'About us', 'Who you are buying from')}
             {item('/wishlist', <Heart className="size-4" />, 'Wishlist', 'Products you saved', saved)}
             {item('/orders', <Package className="size-4" />, 'My orders', 'Quotations, orders and bills')}
           </div>

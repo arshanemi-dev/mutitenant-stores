@@ -152,3 +152,14 @@ export function toggled(p: Picked, group: string, value: string): Picked {
   const cur = p.o[group] ?? []
   return { ...p, o: { ...p.o, [group]: cur.includes(value) ? cur.filter((x) => x !== value) : [...cur, value] } }
 }
+
+/** Sort orders, chosen in the Filters panel ('' = the store's own order, newest first). */
+export const SORTS = [
+  { value: '', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'price_asc', label: 'Price: low to high' },
+  { value: 'price_desc', label: 'Price: high to low' },
+  { value: 'name', label: 'Name: A to Z' },
+] as const
+export type SortValue = (typeof SORTS)[number]['value']
+export const parseSort = (raw: unknown): SortValue => (SORTS.some((s) => s.value === raw) ? (raw as SortValue) : '')
