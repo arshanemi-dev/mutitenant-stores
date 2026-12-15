@@ -2,6 +2,7 @@ import 'server-only'
 import { resolve4, resolveCname } from 'node:dns/promises'
 import { ApiError } from './api'
 import { env } from './env'
+import { r2Configured, setR2Cors } from './storage/providers'
 import { isUniqueViolation, type Db, type Queryable } from './db'
 import { audit } from './security/limits'
 
@@ -151,7 +152,25 @@ export async function checkDomain(db: Db, domainId: string): Promise<DomainRow> 
   const [row] = await db.query<DomainRow>(
     `update store_domains set status = $2, verification = $3::jsonb, last_error = $4, last_checked_at = now() where id = $1 returning *`,
     [d.id, status, JSON.stringify({ records: r.records, mode: vercelConfigured() ? 'vercel' : 'manual' }), r.error ?? null])
+  if (status === 'active' && d.status !== 'active') await syncUploadOrigins(db) // photo uploads from this domain work at once
   return row
+}
+
+// ── Photo uploads from every store address (R2 bucket CORS) ───────────────────
+/** Pages that may upload straight to R2: the panels, the platform domain and its sub-domains, local dev, and every working own domain. */
+export async function uploadOrigins(q: Queryable): Promise<string[]> {
+  const p = platformRoot()
+  const app = env.APP_HOST.toLowerCase()
+  const base = [`https://${app}`, `https://${p}`, `https://*.${p}`, 'http://app.localhost:3030', 'http://localhost:3030', 'http://*.localhost:3030']
+  const own = await q.query<{ host: string }>(`select distinct lower(host) as host from store_domains where kind = 'custom' and status = 'active'`)
+  const covered = (h: string) => h === p || h.endsWith(`.${p}`)
+  return [...new Set([...base, ...own.filter((r) => !covered(r.host)).map((r) => `https://${r.host}`)])]
+}
+
+/** Writes uploadOrigins to the bucket. Never breaks the domain action that called it. */
+export async function syncUploadOrigins(q: Queryable) {
+  if (!r2Configured()) return
+  try { await setR2Cors(await uploadOrigins(q)) } catch (e) { console.warn('[domains] could not update R2 upload origins', e instanceof Error ? e.message : e) }
 }
 
 export type DomainActor = { id: string; type: 'master' | 'admin' }
@@ -203,6 +222,7 @@ export async function removeDomain(db: Db, storeId: string, domainId: string, by
     const r = await vercel('DELETE', `/v9/projects/${project()}/domains/${encodeURIComponent(d.host)}`)
     if (r.status !== 200 && r.status !== 404) console.warn('[domains] Vercel remove failed', d.host, vercelError(r.data, String(r.status)))
   }
+  if (d.status === 'active') await syncUploadOrigins(db)
 }
 
 /** Hourly: re-check domains that are waiting for DNS (and catch working ones that broke). */

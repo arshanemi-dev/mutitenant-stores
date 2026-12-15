@@ -109,6 +109,18 @@ function r2(): Promise<S3Client> {
   return g.__mtsR2
 }
 
+/**
+ * The bucket's browser rules (CORS): which pages may upload (PUT) to R2 directly. Without the page's
+ * origin here the browser blocks the upload and the seller sees "Upload failed. Check your internet…".
+ */
+export async function setR2Cors(origins: string[]) {
+  const { PutBucketCorsCommand } = await import('@aws-sdk/client-s3')
+  await (await r2()).send(new PutBucketCorsCommand({
+    Bucket: env.R2_BUCKET,
+    CORSConfiguration: { CORSRules: [{ AllowedOrigins: origins, AllowedMethods: ['PUT', 'GET', 'HEAD'], AllowedHeaders: ['content-type'], MaxAgeSeconds: 3600 }] },
+  }))
+}
+
 // ── the three operations ─────────────────────────────────────────────────────
 /** A short-lived link the browser uses to upload one file straight to R2 (skips Vercel's 4.5 MB request limit). */
 export async function presignUpload(key: string, contentType: string, seconds = 900, provider: Provider = 'r2') {

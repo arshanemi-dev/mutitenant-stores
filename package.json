@@ -13,7 +13,8 @@
     "db:reset": "node scripts/reset-dev-db.mjs",
     "db:sql": "node scripts/build-supabase-sql.mjs",
     "setup:accounts": "node --env-file=.env.setup.local scripts/setup-accounts.mjs",
-    "domain:map": "node --env-file=.env.vercel.local scripts/map-domain.mjs"
+    "domain:map": "node --env-file=.env.vercel.local scripts/map-domain.mjs",
+    "r2:cors": "node --env-file=.env.vercel.local scripts/r2-cors.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1187.0",
