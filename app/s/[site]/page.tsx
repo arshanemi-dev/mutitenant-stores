@@ -12,6 +12,7 @@ import { StoreClosed } from '@/components/store/StoreClosed'
 import { QuickProductCard } from '@/components/store/QuickProductCard'
 import { StoreHero } from '@/components/store/StoreHero'
 import { StoreFilters } from '@/components/store/StoreFilters'
+import { StoreFooter } from '@/components/store/StoreFooter'
 
 type SP = Record<string, string | string[] | undefined>
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
@@ -107,6 +108,8 @@ export default async function StoreHome({ params, searchParams }: { params: Prom
           </div>
         )}
       </section>
+      {/* The footer (company, legal links) is shown on the home page only. */}
+      <StoreFooter sf={sf} />
     </>
   )
 }

@@ -8,7 +8,6 @@ import { themeCssVars } from '@/lib/shared/theme'
 import { ToastProvider } from '@/components/ui/Toast'
 import { CartProvider } from '@/components/store/Cart'
 import { StoreHeader } from '@/components/store/StoreHeader'
-import { StoreFooter } from '@/components/store/StoreFooter'
 import { WishlistProvider } from '@/components/store/Wishlist'
 import { wishlistIds } from '@/lib/server/repos/wishlist'
 
@@ -48,7 +47,6 @@ export default async function StoreLayout({ children, params }: P & { children: 
           <div className="flex min-h-dvh flex-col bg-st-bg font-st text-st-text antialiased">
             <StoreHeader name={name} logo={sf.settings.profile.logoUrl} customer={who} />
             <main className="flex-1">{children}</main>
-            <StoreFooter sf={sf} />
           </div>
         </WishlistProvider>
       </CartProvider>
