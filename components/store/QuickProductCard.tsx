@@ -75,11 +75,12 @@ export function QuickProductCard({ p, priceNote }: { p: QuickProduct; priceNote:
   return (
     <article id={`p-${p.slug}`} className="group flex scroll-mt-24 flex-col overflow-hidden rounded-st-lg border border-st-border bg-st-card shadow-sm shadow-black/5">
       {/* 1. Photos */}
-      <div className="relative aspect-[4/5] bg-st-surface">
+      {/* overflow-hidden + absolute strip: a tall or wide photo can never stretch the 4:5 frame, so every card lines up. */}
+      <div className="relative aspect-[4/5] w-full overflow-hidden bg-st-surface">
         {photos.length ? (
-          <div ref={strip} className="flex size-full snap-x snap-mandatory overflow-x-auto no-scrollbar" onScroll={(e) => setShot(Math.round(e.currentTarget.scrollLeft / Math.max(1, e.currentTarget.clientWidth)))}>
+          <div ref={strip} className="absolute inset-0 flex snap-x snap-mandatory overflow-x-auto no-scrollbar" onScroll={(e) => setShot(Math.round(e.currentTarget.scrollLeft / Math.max(1, e.currentTarget.clientWidth)))}>
             {photos.map((img, i) => (
-              <img key={img.id} src={img.variants['1000'] ?? img.variants['400']} alt={img.alt ?? p.title} loading={i ? 'lazy' : undefined} className="size-full shrink-0 snap-center object-cover object-top" draggable={false} />
+              <img key={img.id} src={img.variants['1000'] ?? img.variants['400']} alt={img.alt ?? p.title} loading={i ? 'lazy' : undefined} className="block h-full w-full min-w-full shrink-0 snap-center object-cover object-top" draggable={false} />
             ))}
           </div>
         ) : <span className="grid size-full place-items-center text-st-muted"><ImageOff className="size-7" /></span>}

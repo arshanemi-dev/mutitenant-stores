@@ -21,7 +21,8 @@ import postgres from 'postgres'
 const e = (k, d = '') => (process.env[k] ?? d).trim()
 const fail = (msg) => { console.error(`\n✖ ${msg}\n`); process.exit(1) }
 const ok = (msg) => console.log(`  ✔ ${msg}`)
-const info = (msg) => console.log(`  • ${msg}`)
+let todo = 0 // dry-run steps still to do
+const info = (msg) => { todo++; console.log(`  • ${msg}`) }
 const warn = (msg) => console.log(`  ! ${msg}`)
 
 // ── Arguments ────────────────────────────────────────────────────────────────
@@ -165,7 +166,9 @@ try {
   const [row] = await sql`select id, status, is_primary from store_domains where store_id = ${store.id} and lower(host) = ${host} and status <> 'removed'`
   const status = ready ? 'active' : row?.status === 'active' ? 'error' : 'verifying'
   const primary = ready && !flag('no-primary')
-  if (!APPLY) {
+  if (row && row.status === status && (row.is_primary || !primary)) {
+    ok(`Database: ${host} is already ${status} on store "${store.slug}"${row.is_primary ? ' and is its main address' : ''}`)
+  } else if (!APPLY) {
     info(`Database: would ${row ? `update ${host} (now ${row.status}) to` : `add ${host} as`} ${status} on store "${store.slug}"${primary ? ', and make it the main address' : ''}`)
   } else {
     await sql.begin(async (tx) => {
@@ -188,7 +191,7 @@ try {
   if (!res) warn(`Live: https://${host} did not answer`)
   else if (res.status < 300) ok(`Live: https://${host} opens the store (${res.status})`)
   else warn(`Live: https://${host} → ${res.status} ${loc}${loc.includes(APP_HOST) ? '  (the live code is older than this change or the DB row is not active yet — deploy, then run again)' : ''}`)
-  console.log(APPLY ? '\nDone.\n' : '\nNothing changed. Run again with --apply to do it.\n')
+  console.log(APPLY ? '\nDone.\n' : todo ? '\nNothing changed. Run again with --apply to do it.\n' : '\nAll set: nothing to change.\n')
 } finally {
   await sql.end({ timeout: 5 })
 }
