@@ -65,7 +65,7 @@ export const storeCreateSchema = z.object({
 export const planSchema = z.object({
   name: text(60, 2),
   code: z.string().trim().toLowerCase().regex(/^[a-z0-9-]{3,40}$/, 'Use 3–40 lowercase letters, numbers or dashes'),
-  billingPeriod: z.enum(['monthly', 'quarterly', 'yearly']),
+  billingPeriod: z.enum(['monthly', 'quarterly', 'half_yearly', 'yearly', 'three_years']),
   pricePaise: paiseField,
   priceIncludesGst: z.boolean().default(false),
   maxProducts: z.number().int().min(1, 'Every plan needs a product limit').max(100000),

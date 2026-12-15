@@ -8,6 +8,8 @@
 --   • platform/0002_own_storage.sql
 --   • platform/0003_hero_image.sql
 --   • platform/0004_limits.sql
+--   • platform/0005_half_yearly.sql
+--   • platform/0006_three_years.sql
 --   • store/0001_store.sql
 --   • store/0002_quotes_inventory.sql
 --   • store/0003_lock_data_api.sql
@@ -378,6 +380,68 @@ alter table stores add column if not exists product_limit int check (product_lim
 $m_platform_0004_limits_sql$;
   insert into _platform_migrations (version, checksum) values ('platform/0004_limits.sql', 'da4479e5b4ee738985b41077db38927cc15e056e3a24660877077a40ed9fca57');
   raise notice 'applied platform/0004_limits.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- platform/0005_half_yearly.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'platform/0005_half_yearly.sql') then
+    raise notice 'skip platform/0005_half_yearly.sql (already applied)';
+    return;
+  end if;
+  execute $m_platform_0005_half_yearly_sql$
+-- A 6-month ("Half-yearly") plan period, next to monthly, quarterly and yearly.
+-- The old checks only allowed 1, 3 or 12 months: drop every check on these two columns and add them again.
+do $$
+declare c record;
+begin
+  for c in select conname from pg_constraint
+    where conrelid = 'platform_plans'::regclass and contype = 'c'
+      and (pg_get_constraintdef(oid) like '%billing_period%' or pg_get_constraintdef(oid) like '%period_months%')
+  loop
+    execute format('alter table platform_plans drop constraint %I', c.conname);
+  end loop;
+end $$;
+
+alter table platform_plans add constraint platform_plans_period_check check (
+  (billing_period = 'monthly' and period_months = 1) or (billing_period = 'quarterly' and period_months = 3)
+  or (billing_period = 'half_yearly' and period_months = 6) or (billing_period = 'yearly' and period_months = 12));
+$m_platform_0005_half_yearly_sql$;
+  insert into _platform_migrations (version, checksum) values ('platform/0005_half_yearly.sql', 'fced1f0faf29f9ed4ec7e8300e6ede857ba922b70823f2c86ee1b43441943374');
+  raise notice 'applied platform/0005_half_yearly.sql';
+end $outer$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- platform/0006_three_years.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+do $outer$
+begin
+  if exists (select 1 from _platform_migrations where version = 'platform/0006_three_years.sql') then
+    raise notice 'skip platform/0006_three_years.sql (already applied)';
+    return;
+  end if;
+  execute $m_platform_0006_three_years_sql$
+-- A 3-year plan period (36 months), next to monthly, quarterly, half-yearly and yearly.
+do $$
+declare c record;
+begin
+  for c in select conname from pg_constraint
+    where conrelid = 'platform_plans'::regclass and contype = 'c'
+      and (pg_get_constraintdef(oid) like '%billing_period%' or pg_get_constraintdef(oid) like '%period_months%')
+  loop
+    execute format('alter table platform_plans drop constraint %I', c.conname);
+  end loop;
+end $$;
+
+alter table platform_plans add constraint platform_plans_period_check check (
+  (billing_period = 'monthly' and period_months = 1) or (billing_period = 'quarterly' and period_months = 3)
+  or (billing_period = 'half_yearly' and period_months = 6) or (billing_period = 'yearly' and period_months = 12)
+  or (billing_period = 'three_years' and period_months = 36));
+$m_platform_0006_three_years_sql$;
+  insert into _platform_migrations (version, checksum) values ('platform/0006_three_years.sql', '6c995bc414730a2b3921b401d4a73e2296ae0ebb453b580fcb710f8bb43552a2');
+  raise notice 'applied platform/0006_three_years.sql';
 end $outer$;
 
 -- ─────────────────────────────────────────────────────────────────────────────

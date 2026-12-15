@@ -10,7 +10,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Input, Select } from '@/components/ui/Field'
 import { cn } from '@/lib/shared/cn'
 import { formatINR } from '@/lib/shared/money'
-import { PERIOD_LABEL, type BillingPeriod } from '@/lib/shared/periods'
+import { PERIOD_UNIT, type BillingPeriod } from '@/lib/shared/periods'
 import { checkStoreSlug, slugify } from '@/lib/shared/text'
 
 type Plan = { id: string; name: string; period: BillingPeriod; pricePaise: number; maxProducts: number }
@@ -61,7 +61,7 @@ export function NewStoreForm({ admins, plans, domain, today, adminId }: { admins
                   className={cn('relative rounded-xl border p-4 text-left transition', v.planId === p.id ? 'border-indigo-500 bg-indigo-50/50 ring-4 ring-indigo-500/10' : 'border-zinc-200 hover:border-zinc-300')}>
                   {v.planId === p.id && <span className="absolute right-3 top-3 grid size-5 place-items-center rounded-full bg-indigo-600 text-white"><Check className="size-3" strokeWidth={3} /></span>}
                   <p className="text-sm font-semibold text-zinc-900">{p.name}</p>
-                  <p className="mt-2 text-xl font-semibold tabular-nums">{formatINR(p.pricePaise, { decimals: false })}<span className="text-xs font-normal text-zinc-500"> / {PERIOD_LABEL[p.period].toLowerCase().replace('ly', '')}</span></p>
+                  <p className="mt-2 text-xl font-semibold tabular-nums">{formatINR(p.pricePaise, { decimals: false })}<span className="text-xs font-normal text-zinc-500"> / {PERIOD_UNIT[p.period]}</span></p>
                   <p className="mt-1 text-xs text-zinc-500">Up to {p.maxProducts} products</p>
                 </button>
               ))}

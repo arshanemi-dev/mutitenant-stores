@@ -2,9 +2,11 @@
 // A period that starts on date D ends at 23:59:59 IST on the day before D + N months;
 // when that day doesn't exist (31 Jan + 1 month) it ends on the last day of that month.
 
-export type BillingPeriod = 'monthly' | 'quarterly' | 'yearly'
-export const PERIOD_MONTHS: Record<BillingPeriod, 1 | 3 | 12> = { monthly: 1, quarterly: 3, yearly: 12 }
-export const PERIOD_LABEL: Record<BillingPeriod, string> = { monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly' }
+export type BillingPeriod = 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | 'three_years'
+export const PERIOD_MONTHS: Record<BillingPeriod, 1 | 3 | 6 | 12 | 36> = { monthly: 1, quarterly: 3, half_yearly: 6, yearly: 12, three_years: 36 }
+export const PERIOD_LABEL: Record<BillingPeriod, string> = { monthly: 'Monthly', quarterly: 'Quarterly', half_yearly: 'Half-yearly', yearly: 'Yearly', three_years: '3 years' }
+/** Short unit for prices: ₹999 / month, ₹4,999 / 6 months. */
+export const PERIOD_UNIT: Record<BillingPeriod, string> = { monthly: 'month', quarterly: '3 months', half_yearly: '6 months', yearly: 'year', three_years: '3 years' }
 
 const IST_OFFSET_MIN = 330
 

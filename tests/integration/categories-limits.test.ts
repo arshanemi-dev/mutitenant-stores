@@ -8,7 +8,8 @@ import { migrate } from '@/lib/server/db/migrate'
 import { seedDemoIfEmpty } from '@/lib/server/db/seed'
 import { createCategory, deleteCategory, listCategories, listStoreCategories, productCategoryIds, renameCategory, reorderCategories, setProductCategories } from '@/lib/server/repos/categories'
 import { listStoreCatalog, listStoreProducts } from '@/lib/server/repos/products'
-import { createStore, updateStoreSettings } from '@/lib/server/repos/platform'
+import { createPlan, createStore, updateStoreSettings } from '@/lib/server/repos/platform'
+import { planSchema } from '@/lib/shared/schemas'
 import { setMaxStores } from '@/lib/server/repos/users'
 import { planUsage } from '@/lib/server/repos/subscriptions'
 import type { StoreRow } from '@/lib/server/repos/stores'
@@ -100,5 +101,26 @@ describe('master limits', () => {
     expect(await live()).toBe(1)
     await updateStoreSettings(db, store.id, { productLimit: null }, actor)
     expect((await planUsage(db, store.id)).override).toBeNull()
+  })
+
+  it('offers a 6-month plan whose period lasts 6 months', async () => {
+    const id = await createPlan(db, planSchema.parse({ code: 'half-yearly', name: 'Half-yearly', billingPeriod: 'half_yearly', pricePaise: 499900, priceIncludesGst: false, maxProducts: 75, isPublic: true, features: [] }), actor)
+    const [p] = await db.query<{ period_months: number }>('select period_months from platform_plans where id = $1', [id])
+    expect(p.period_months).toBe(6)
+    await setMaxStores(db, store.admin_id, null, actor)
+    const { id: storeId } = await createStore(db, { adminId: store.admin_id, name: 'Six month shop', slug: 'six-month-shop', planId: id, startDate: '2027-01-15',
+      payment: { kind: 'due', dueOn: '2027-01-15' }, storageMode: 'supabase', storageQuotaGb: 1, layout: 'classic' }, actor)
+    const [sub] = await db.query<{ starts: string; ends: string }>(
+      `select to_char(starts_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as starts, to_char(ends_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as ends from store_subscriptions where store_id = $1`, [storeId])
+    expect(sub).toEqual({ starts: '2027-01-15', ends: '2027-07-14' })
+  })
+
+  it('offers a 3-year plan whose period lasts 36 months', async () => {
+    const id = await createPlan(db, planSchema.parse({ code: 'three-years', name: '3 years', billingPeriod: 'three_years', pricePaise: 2499900, maxProducts: 150 }), actor)
+    const { id: storeId } = await createStore(db, { adminId: store.admin_id, name: 'Three year shop', slug: 'three-year-shop', planId: id, startDate: '2027-01-15',
+      payment: { kind: 'due', dueOn: '2027-01-15' }, storageMode: 'supabase', storageQuotaGb: 1, layout: 'classic' }, actor)
+    const [sub] = await db.query<{ ends: string; months: number }>(
+      `select to_char(ends_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as ends, period_months as months from store_subscriptions where store_id = $1`, [storeId])
+    expect(sub).toEqual({ ends: '2030-01-14', months: 36 })
   })
 })

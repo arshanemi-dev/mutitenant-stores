@@ -11,8 +11,8 @@ import { Switch } from '@/components/ui/Switch'
 import { useToast } from '@/components/ui/Toast'
 import { toPaise } from '@/lib/shared/money'
 
-type PlanValues = { id?: string; name: string; code: string; billingPeriod: 'monthly' | 'quarterly' | 'yearly'; price: string; priceIncludesGst: boolean; maxProducts: string; isPublic: boolean; features: string; archived: boolean }
-const DEFAULT_LIMIT = { monthly: '30', quarterly: '50', yearly: '100' }
+type PlanValues = { id?: string; name: string; code: string; billingPeriod: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | 'three_years'; price: string; priceIncludesGst: boolean; maxProducts: string; isPublic: boolean; features: string; archived: boolean }
+const DEFAULT_LIMIT = { monthly: '30', quarterly: '50', half_yearly: '75', yearly: '100', three_years: '150' }
 
 export function PlanEditor({ plan }: { plan?: PlanValues }) {
   const router = useRouter()
@@ -38,7 +38,7 @@ export function PlanEditor({ plan }: { plan?: PlanValues }) {
           <Input label="Name" {...f.bind('name')} required placeholder="Monthly" />
           <Input label="Code" {...f.bind('code')} hint="Short id, e.g. monthly-2027" placeholder="monthly" />
           <Select label="Period" value={v.billingPeriod} onChange={(e) => { const p = e.target.value as PlanValues['billingPeriod']; f.setValues((x) => ({ ...x, billingPeriod: p, maxProducts: plan ? x.maxProducts : DEFAULT_LIMIT[p] })) }} error={f.errors.billingPeriod}>
-            <option value="monthly">Monthly (1 month)</option><option value="quarterly">Quarterly (3 months)</option><option value="yearly">Yearly (12 months)</option>
+            <option value="monthly">Monthly (1 month)</option><option value="quarterly">Quarterly (3 months)</option><option value="half_yearly">Half-yearly (6 months)</option><option value="yearly">Yearly (12 months)</option><option value="three_years">3 years (36 months)</option>
           </Select>
           <Input label="Price" prefix="₹" inputMode="decimal" {...f.bind('price')} error={f.errors.pricePaise} required />
           <Input label="Product limit" type="number" min={1} {...f.bind('maxProducts')} error={f.errors.maxProducts} required hint="Products live at the same time" />
