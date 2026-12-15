@@ -7,6 +7,7 @@ import { indexNodes, leafNodes, priceRange, type TreeNode } from '@/lib/shared/p
 import type { ProductInput } from '@/lib/shared/schemas'
 import type { EditorInitial } from '@/app/admin/[store]/products/ProductEditor'
 import { slugify } from '@/lib/shared/text'
+import { productOptions } from '@/lib/shared/storeFilters'
 import { sanitizeDescription } from '../security/sanitize'
 import { deleteFiles, releaseImageObjects, type StoredFile } from '../storage'
 import { productCategoryIds, setProductCategories } from './categories'
@@ -341,7 +342,7 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
        (select coalesce(json_agg(json_build_object('galleryId', i.gallery_id, 'position', i.position, 'variants', i.variants) order by i.position), '[]')
           from product_images i where i.product_id = p.id) as images,
        (select coalesce(json_agg(pc.category_id), '[]') from product_categories pc where pc.product_id = p.id) as cats,
-       (select coalesce(json_agg(l.depth), '[]') from product_levels l where l.product_id = p.id and l.kind = 'size') as size_depths
+       (select coalesce(json_agg(json_build_object('depth', l.depth, 'name', l.name, 'kind', l.kind) order by l.depth), '[]') from product_levels l where l.product_id = p.id) as lv
      from visible p where true ${search}`, params)
   const cards = rows.map((r) => {
     const nodes = (typeof r.nodes === 'string' ? JSON.parse(r.nodes) : r.nodes) as TreeNode[]
@@ -352,11 +353,10 @@ export async function listStoreProducts(q: Queryable, storeId: string, o: { sear
     const cover = images.filter((i) => i.galleryId === coverGallery).sort((a, b) => a.position - b.position)[0] ?? images[0]
     const [min, max] = priceRange(nodes, r.base_price_paise)
     const inStock = nodes.length === 0 || leafNodes(nodes).some((n) => n.isActive && (n.stock ?? 0) > 0)
-    const sizeDepths = (typeof r.size_depths === 'string' ? JSON.parse(r.size_depths) : r.size_depths) as number[]
-    const sizes = [...new Set(nodes.filter((n) => n.isActive && sizeDepths.includes(n.depth)).map((n) => n.value.trim()))]
+    const options = productOptions((typeof r.lv === 'string' ? JSON.parse(r.lv) : r.lv) as Array<{ depth: number; name: string; kind: string }>, nodes)
     return { id: r.id, slug: r.slug, title: r.title, priceMin: min, priceMax: max, mrpPaise: r.mrp_paise, image: cover?.variants?.['1000'] ?? null,
       colors: firstLevel.filter((n) => n.colorHex).map((n) => ({ value: n.value, hex: n.colorHex! })), inStock, createdAt: r.created_at,
-      categoryIds: (typeof r.cats === 'string' ? JSON.parse(r.cats) : r.cats) as string[], sizes }
+      categoryIds: (typeof r.cats === 'string' ? JSON.parse(r.cats) : r.cats) as string[], options }
   })
   if (o.sort === 'price_asc') cards.sort((a, b) => a.priceMin - b.priceMin)
   else if (o.sort === 'price_desc') cards.sort((a, b) => b.priceMax - a.priceMax)
